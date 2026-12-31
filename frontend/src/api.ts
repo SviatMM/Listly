@@ -18,10 +18,55 @@ export type Snapshot = {
   todos: Todo[]
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+function isPositiveInt(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 1
+}
+
+function isNullableString(value: unknown): value is string | null {
+  return value === null || typeof value === 'string'
+}
+
+function isTaskList(value: unknown): value is TaskList {
+  return isRecord(value) && isPositiveInt(value.id) &&
+    typeof value.name === 'string' && value.name.trim().length > 0
+}
+
+function isTodo(value: unknown): value is Todo {
+  if (!isRecord(value)) return false
+  const validDueDate = value.due_date === null ||
+    (typeof value.due_date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value.due_date))
+  const validDueTime = value.due_time === null ||
+    (value.due_date !== null && typeof value.due_time === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(value.due_time))
+  const validDeletedAt = value.deleted_at === null ||
+    (typeof value.deleted_at === 'string' && value.deleted_at.trim().length > 0)
+  return isPositiveInt(value.id) &&
+    isPositiveInt(value.list_id) &&
+    typeof value.title === 'string' && value.title.trim().length > 0 &&
+    isNullableString(value.description) &&
+    (value.status === 'open' || value.status === 'done') &&
+    validDueDate &&
+    validDueTime &&
+    validDeletedAt &&
+    isPositiveInt(value.version)
+}
+
+function isSnapshot(value: unknown): value is Snapshot {
+  return isRecord(value) &&
+    (value.mode === 'mock' || value.mode === 'live') &&
+    Array.isArray(value.lists) && value.lists.every(isTaskList) &&
+    Array.isArray(value.todos) && value.todos.every(isTodo)
+}
+
 export async function readTasks(): Promise<Snapshot> {
   const response = await fetch('/api/tasks', { cache: 'no-store' })
   if (!response.ok) throw new Error('Could not load tasks.')
-  return response.json()
+  const result = await responseBody(response)
+  if (!isSnapshot(result)) throw new TypeError('Unconfirmed task list response.')
+  return result
 }
 
 type AppliedCreate = { kind: 'applied'; action: 'create_todo'; id: number; list_id: number }
@@ -53,7 +98,7 @@ export async function createTask(listId: number, fields: Fields): Promise<Applie
   })
   const result = await responseBody(response)
   if (result?.kind !== 'applied' || result.action !== 'create_todo' ||
-      result.list_id !== listId || typeof result.id !== 'number' || !Number.isSafeInteger(result.id) || result.id < 1) {
+      result.list_id !== listId || !isPositiveInt(result.id)) {
     throw new TypeError('Unconfirmed create response.')
   }
   return result as AppliedCreate
