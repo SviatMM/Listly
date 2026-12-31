@@ -55,4 +55,6 @@ React показує стан і фіксує вибір. STT повертає �
 
 GitHub Issues: https://github.com/SviatMM/voice-todo-assistant/issues — `#1–#3` прийнято (`v0.1.0–v0.3.0`), відкриті `#4–#6`. Дошка GitHub Projects необов'язкова: для малого тестового вистачить Issues з чеклістами, статусу гілок/PR і тегів.
 
-**Патч [v0.3.1](https://github.com/SviatMM/voice-todo-assistant/tree/v0.3.1).** Прийнято брендинг Listly, захист вводу, API/error handling, повний клієнтський таймаут і відновлення чернетки. Наступний етап #4 — 1 реальний LLM, 1 STT і спільна незалежна валідація; попередні етапи не відкриваємо заново.
+**Патч [v0.3.1](https://github.com/SviatMM/voice-todo-assistant/tree/v0.3.1).** Прийнято брендинг Listly, захист вводу, API/error handling, повний клієнтський таймаут і відновлення чернетки.
+
+**Реалізація #4 у гілці `feat/4-live-voice` *(очікує незалежного аудиту й вибору моделей власником)*.** Додано вузькі провайдер-незалежні інтерфейси (`CommandProvider`, `Transcriber`), серверний конфіг `backend/config.py` (`backend/.env`, `ACTION_MODE=mock` за замовчуванням, явний opt-in `live`), обмежений in-memory парсер `backend/audio.py` і маршрут `POST /api/transcribe`, мінімальний адаптер OpenAI REST (`backend/providers.py` поверх уже наявного `httpx2`, без вигаданих ID моделей), live-гварди в `backend/commands.py` і голосовий цикл компактного острівця (`frontend/src/voice.ts`, `TaskIsland.tsx`, `AppShell.tsx`) із підстановкою транскрипту в чернетку та явним Send. Реальний платний API і фізичний мікрофон лишаються на фінальну перевірку після вибору моделей власником.
