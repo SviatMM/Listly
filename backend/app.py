@@ -26,7 +26,7 @@ def create_app(path: Path) -> FastAPI:
         store.initialize(path)
         yield
 
-    app = FastAPI(title="Voice To-Do Assistant", version="0.2.0", lifespan=lifespan)
+    app = FastAPI(title="Voice To-Do Assistant", version="0.3.0", lifespan=lifespan)
 
     @app.exception_handler(RequestValidationError)
     async def invalid_request(request: Request, exc: RequestValidationError):

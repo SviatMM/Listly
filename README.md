@@ -1,10 +1,10 @@
 # Voice To-Do Assistant · Agiliway
 
-## Локальний етап [#3](https://github.com/SviatMM/voice-todo-assistant/issues/3) · текстові команди в Demo
+## [v0.3.0](https://github.com/SviatMM/voice-todo-assistant/tree/v0.3.0) · [#3](https://github.com/SviatMM/voice-todo-assistant/issues/3) · текстові команди в Demo
 
 Прийнята [v0.1.0](https://github.com/SviatMM/voice-todo-assistant/tree/v0.1.0) містить створення та перегляд. У прийнятій [v0.2.0](https://github.com/SviatMM/voice-todo-assistant/tree/v0.2.0) інтегровано завершення й переміщення до Trash з #2 та частину інтерфейсу #5.
 
-Працюють ручна форма, вибір наявного списку, дати й часу, My List, Completed і Trash. Demo позначає режим mock. Задачі зберігаються в SQLite. У гілці `feat/3-text-commands` острівець приймає текст. Детермінований mock працює локально без ключів. Живий LLM і STT належать до #4. Вимкнені елементи Search, More, Filter, Add list, Attach, Dictate, Calendar і Settings не виконують дій.
+Працюють ручна форма, вибір наявного списку, дати й часу, My List, Completed і Trash. Demo позначає режим mock. Задачі зберігаються в SQLite. У v0.3.0 острівець приймає текст. Детермінований mock працює локально без ключів. Живий LLM і STT належать до #4. Вимкнені елементи Search, More, Filter, Add list, Attach, Dictate, Calendar і Settings не виконують дій.
 
 ### Як читати список
 
