@@ -900,3 +900,123 @@ def test_task_titles_containing_negation_word_preserve_create_and_safe_clarify_o
         r_id = client.post("/api/commands", json={"list_id": 1, "text": "Заверши #1"})
         assert r_id.status_code == 200
         assert r_id.json() == {"kind": "applied", "action": "complete_todo", "list_id": 1, "id": 1}
+
+
+def test_openai_config_headers_schema_stt_connect_error_and_zero_key_leak(tmp_path, caplog):
+    dummy_key = "sk-dummy-config-secret-987654321"
+    env_file = tmp_path / ".env"
+    env_file.write_text(
+        f"ACTION_MODE=live\n"
+        f"MODEL_API_KEY={dummy_key}\n"
+        f"MODEL_NAME=configured-llm-id\n"
+        f"STT_MODEL=configured-stt-id\n"
+        f"OPENAI_BASE_URL=https://api.openai.com/v1\n",
+        encoding="utf-8",
+    )
+    cfg = Settings.from_env(environ={}, env_file=env_file)
+    assert cfg.action_mode == "live"
+    assert cfg.model_api_key == dummy_key
+    assert cfg.stt_api_key == dummy_key
+    assert cfg.model_name == "configured-llm-id"
+    assert cfg.stt_model == "configured-stt-id"
+
+    llm_calls = 0
+
+    def llm_handler(request: httpx2.Request) -> httpx2.Response:
+        nonlocal llm_calls
+        llm_calls += 1
+        assert str(request.url) == "https://api.openai.com/v1/responses"
+        assert request.headers["authorization"] == f"Bearer {dummy_key}"
+        assert request.headers["content-type"].startswith("application/json")
+        body = json.loads(request.content.decode("utf-8"))
+        assert body["model"] == "configured-llm-id"
+        fmt = body["text"]["format"]
+        assert fmt["type"] == "json_schema"
+        assert fmt["name"] == "todo_command_proposal"
+        assert fmt["strict"] is True
+        assert fmt["schema"]["additionalProperties"] is False
+        assert set(fmt["schema"]["required"]) == {"kind", "action", "title", "id"}
+        if llm_calls == 1:
+            return httpx2.Response(
+                200,
+                json=make_responses_payload(
+                    {"kind": "action", "action": "create_todo", "title": "Check config", "id": None}
+                ),
+            )
+        if llm_calls == 2:
+            return httpx2.Response(403, json={"error": {"message": f"Denied {dummy_key}"}})
+        raise httpx2.ConnectError(f"cannot connect with {dummy_key}")
+
+    stt_calls = 0
+
+    def stt_handler(request: httpx2.Request) -> httpx2.Response:
+        nonlocal stt_calls
+        stt_calls += 1
+        assert str(request.url) == "https://api.openai.com/v1/audio/transcriptions"
+        assert request.headers["authorization"] == f"Bearer {dummy_key}"
+        assert request.headers["content-type"].startswith("multipart/form-data; boundary=")
+        raw = request.content
+        assert b'name="model"' in raw and b"configured-stt-id" in raw
+        assert b'name="response_format"' in raw and b"json" in raw
+        if stt_calls == 1:
+            # No language passed -> omitted so provider auto-detects UA/EN
+            assert b'name="language"' not in raw
+            return httpx2.Response(200, json={"text": "Add Check config"})
+        if stt_calls == 2:
+            # en-US normalized to ISO-639-1 "en"
+            assert b'name="language"' in raw and b"\r\n\r\nen\r\n" in raw
+            return httpx2.Response(403, json={"error": {"message": f"Denied {dummy_key}"}})
+        raise httpx2.ConnectError(f"stt unreachable {dummy_key}")
+
+    provider = OpenAICommandProvider(
+        api_key=cfg.model_api_key,
+        model=cfg.model_name,
+        base_url=cfg.openai_base_url,
+        timeout_seconds=cfg.model_timeout_seconds,
+        transport=httpx2.MockTransport(llm_handler),
+    )
+    transcriber = OpenAITranscriber(
+        api_key=cfg.stt_api_key,
+        model=cfg.stt_model,
+        base_url=cfg.openai_base_url,
+        timeout_seconds=cfg.stt_timeout_seconds,
+        transport=httpx2.MockTransport(stt_handler),
+    )
+
+    with TestClient(create_app(tmp_path / "cfg.db", propose_fn=provider, settings=cfg, transcriber=transcriber)) as client:
+        # GET /api/tasks exposes only mode/lists/todos and never leaks keys
+        snap_res = client.get("/api/tasks")
+        assert snap_res.status_code == 200
+        assert snap_res.json() == {"mode": "live", "lists": [{"id": 1, "name": "Inbox"}], "todos": []}
+        assert dummy_key not in snap_res.text
+
+        # STT without language -> auto-detect OK; LLM create OK
+        r_stt_ok = client.post("/api/transcribe", files={"audio": ("clip.wav", make_pcm_wav(), "audio/wav")})
+        assert r_stt_ok.status_code == 200 and r_stt_ok.json() == {"text": "Add Check config"}
+
+        r_llm_ok = client.post("/api/commands", json={"list_id": 1, "text": "Add Check config"})
+        assert r_llm_ok.status_code == 200 and r_llm_ok.json()["kind"] == "applied"
+
+        # 403 and ConnectError sanitized with zero retries and zero key leakage
+        r_llm_403 = client.post("/api/commands", json={"list_id": 1, "text": "Add Second"})
+        assert r_llm_403.status_code == 503 and r_llm_403.json()["code"] == "unavailable"
+        assert dummy_key not in r_llm_403.text
+
+        r_llm_net = client.post("/api/commands", json={"list_id": 1, "text": "Add Third"})
+        assert r_llm_net.status_code == 503 and r_llm_net.json()["code"] == "unavailable"
+        assert dummy_key not in r_llm_net.text
+
+        r_stt_403 = client.post(
+            "/api/transcribe",
+            files={"audio": ("clip.wav", make_pcm_wav(), "audio/wav")},
+            data={"language": "en-US"},
+        )
+        assert r_stt_403.status_code == 503 and r_stt_403.json()["code"] == "stt_unavailable"
+        assert dummy_key not in r_stt_403.text
+
+        r_stt_net = client.post("/api/transcribe", files={"audio": ("clip.wav", make_pcm_wav(), "audio/wav")})
+        assert r_stt_net.status_code == 503 and r_stt_net.json()["code"] == "stt_unavailable"
+        assert dummy_key not in r_stt_net.text
+
+        assert llm_calls == 3 and stt_calls == 3
+        assert dummy_key not in caplog.text
