@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import type { TaskList } from './api'
 import { getListIcon, Icon, type IconName } from './icons'
 import type { NavView, computeSidebarCounts } from './taskViews'
@@ -10,8 +11,8 @@ function Inactive({ icon, label }: { icon: IconName; label: string }) {
   )
 }
 
-export function TopBar({ demo, collapsed, toggle }: {
-  demo: boolean
+export function TopBar({ children, collapsed, toggle }: {
+  children: ReactNode
   collapsed: boolean
   toggle: () => void
 }) {
@@ -23,13 +24,7 @@ export function TopBar({ demo, collapsed, toggle }: {
           <Icon name="panel" size={21} />
         </button>
       </div>
-      <div className="command-island" role="group" aria-label="Task commands unavailable" aria-disabled="true">
-        <Icon name="waveform" size={20} />
-        <span>Type a task or speak</span>
-        <Inactive icon="plus" label="Attach" />
-        <Inactive icon="mic" label="Dictate" />
-        {demo && <span className="demo-badge">Demo</span>}
-      </div>
+      {children}
       <div className="window-tools">
         <Inactive icon="search" label="Search" />
         <Inactive icon="more" label="More options" />

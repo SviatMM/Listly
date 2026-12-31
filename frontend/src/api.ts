@@ -145,3 +145,33 @@ export async function resolveDelete(token: string, accept: boolean): Promise<App
       Number.isSafeInteger(result.id) && Number.isSafeInteger(result.list_id)) return result as AppliedTask
   throw new TypeError('Unconfirmed delete confirmation response.')
 }
+
+export type Candidate = Pick<Todo, 'id' | 'title' | 'version'>
+export type Clarification = { kind: 'clarify'; action?: TaskAction; candidates: Candidate[] }
+type CommandResult = AppliedCreate | AppliedTask | UnchangedTask | DeletePreview | Clarification
+
+export async function sendCommand(listId: number, text: string): Promise<CommandResult> {
+  const response = await fetch('/api/commands', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ list_id: listId, text }),
+  })
+  const result = await responseBody(response)
+  if (result.kind === 'clarify' && Array.isArray(result.candidates) &&
+      (result.candidates.length === 0 || result.action === 'complete_todo' || result.action === 'delete_todo') &&
+      result.candidates.every(row => isRecord(row) && isPositiveInt(row.id) &&
+        isPositiveInt(row.version) && typeof row.title === 'string' && row.title.trim())) {
+    return result as Clarification
+  }
+  if (isPositiveInt(result.id)) {
+    if (result.kind === 'unchanged') return result as UnchangedTask
+    if (result.list_id === listId) {
+      if (result.kind === 'applied' && (result.action === 'create_todo' || result.action === 'complete_todo')) {
+        return result as AppliedCreate | AppliedTask
+      }
+      if (result.kind === 'preview' && typeof result.token === 'string' && result.token &&
+          typeof result.title === 'string' && result.title.trim()) return result as DeletePreview
+    }
+  }
+  throw new TypeError('Unconfirmed command response.')
+}

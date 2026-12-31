@@ -4,23 +4,25 @@ import {
   createTask,
   readTasks,
   resolveDelete,
+  sendCommand,
+  type Clarification,
+  type Candidate,
   type DeletePreview,
   type Snapshot,
   type TaskList,
   type Todo,
 } from './api'
+import { TaskIsland } from './TaskIsland'
+import { TaskRow } from './TaskRow'
 import { timeError } from './timeInput'
 import { TaskNavigation, TopBar } from './TaskNavigation'
 import { getListIcon, Icon, type IconName } from './icons'
 import { CreateTaskDialog, DeleteConfirmDialog, type TaskDraft } from './TaskDialogs'
 import {
   computeSidebarCounts,
-  formatDisplayTime,
   formatHeaderDate,
-  formatShortDate,
   getListViewId,
   getLocalIsoDate,
-  isOverdue,
   selectFlatTasks,
   selectTodayTasks,
   selectUpcomingGroups,
@@ -52,138 +54,6 @@ function makeEmptyDraft(listId: number, dueDate: string): TaskDraft {
   }
 }
 
-function TaskRow({
-  task,
-  list,
-  view,
-  todayIso,
-  busy,
-  recent,
-  onComplete,
-  onDelete,
-}: {
-  task: Todo
-  list?: TaskList
-  view: NavView
-  todayIso: string
-  busy: boolean
-  recent: boolean
-  onComplete: (task: Todo, checkbox: HTMLInputElement) => void
-  onDelete: (task: Todo, button: HTMLButtonElement) => void
-}) {
-  const trigger = useRef<HTMLButtonElement>(null)
-  const [menu, setMenu] = useState<'above' | 'below' | null>(null)
-  const inTrash = view === 'trash'
-  const complete = task.status === 'done'
-  const overdue = isOverdue(task, todayIso)
-  const listName = list?.name ?? 'Unknown list'
-  const dueTimeLabel = task.due_time ? formatDisplayTime(task.due_time) : ''
-
-  const rowClass = [
-    'task-row',
-    inTrash && 'is-trash',
-    complete && !inTrash && 'is-complete',
-    recent && 'is-recent',
-  ]
-    .filter(Boolean)
-    .join(' ')
-
-  return (
-    <li className={rowClass}>
-      <div className="task-main">
-        {!inTrash && (
-          <label className={`complete-control${complete || busy ? ' is-disabled' : ''}`}>
-            <input
-              type="checkbox"
-              checked={complete}
-              disabled={complete || busy}
-              aria-label={
-                complete
-                  ? `${task.title} completed (task ${task.id})`
-                  : `Mark ${task.title} complete (task ${task.id})`
-              }
-              onChange={event => onComplete(task, event.currentTarget)}
-            />
-            <span className="checkbox-visual" aria-hidden="true">
-              {complete && <Icon name="check" size={12} />}
-            </span>
-          </label>
-        )}
-        <div className="task-text">
-          <strong className="task-title">{task.title}</strong>
-          {task.description && <p className="task-desc">{task.description}</p>}
-        </div>
-      </div>
-
-      <span className="task-cell task-cell-list" title={listName}>
-        <Icon name={getListIcon(listName)} size={14} />
-        <span className="task-cell-list-name">{listName}</span>
-      </span>
-
-      {view === 'upcoming' ? (
-        dueTimeLabel ? (
-          <span className="task-cell task-cell-due">
-            <Icon name="clock" size={14} />
-            <span>{dueTimeLabel}</span>
-          </span>
-        ) : (
-          <span className="task-cell task-cell-due is-empty" aria-label="No due time" />
-        )
-      ) : task.due_date ? (
-        <span className={`task-cell task-cell-due${overdue ? ' is-overdue' : ''}`}>
-          <Icon name={task.due_time ? 'clock' : 'calendar'} size={14} />
-          <span>
-            {view === 'today' && dueTimeLabel
-              ? dueTimeLabel
-              : `${formatShortDate(task.due_date, todayIso)}${dueTimeLabel ? ` · ${dueTimeLabel}` : ''}`}
-          </span>
-          {overdue && <span className="overdue-tag">Overdue</span>}
-        </span>
-      ) : (
-        <span className="task-cell task-cell-due is-empty" aria-label="No due date">
-          —
-        </span>
-      )}
-
-      {!inTrash && (
-        <div className="row-actions"
-          onBlur={event => {
-            if (!event.currentTarget.contains(event.relatedTarget)) setMenu(null)
-          }}
-          onKeyDown={event => {
-            if (event.key === 'Escape') {
-              setMenu(null)
-              trigger.current?.focus()
-            }
-          }}>
-          <button type="button" ref={trigger} disabled={busy} aria-expanded={!!menu}
-            aria-label={`Actions for ${task.title} (task ${task.id})`}
-            onClick={event => {
-              event.currentTarget.focus()
-              const row = event.currentTarget.closest('li')!
-              const workspace = row.closest('.workspace')!
-              const space = workspace.getBoundingClientRect().bottom - row.getBoundingClientRect().bottom
-              setMenu(menu ? null : space < 56 ? 'above' : 'below')
-            }}>
-            <Icon name="more" />
-          </button>
-          {menu && (
-            <button className="delete-task" data-side={menu} type="button" disabled={busy}
-              onMouseDown={event => event.preventDefault()}
-              onClick={() => {
-                setMenu(null)
-                if (trigger.current) onDelete(task, trigger.current)
-              }}>
-              <Icon name="trash" size={16} />
-              Move to Trash
-            </button>
-          )}
-        </div>
-      )}
-    </li>
-  )
-}
-
 function EmptyState({
   icon,
   title,
@@ -207,6 +77,9 @@ export function AppShell() {
   const [todayIso, setTodayIso] = useState(() => getLocalIsoDate())
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
+  const [command, setCommand] = useState('')
+  const [choices, setChoices] = useState<Clarification>()
+  const commandInput = useRef<HTMLInputElement>(null)
   const [notice, setNotice] = useState('')
   const [noticeAction, setNoticeAction] = useState<NoticeAction | null>(null)
   const [error, setError] = useState('')
@@ -227,7 +100,7 @@ export function AppShell() {
   const addTaskButton = useRef<HTMLButtonElement>(null)
   const statusActionRef = useRef<HTMLButtonElement>(null)
   const headingRef = useRef<HTMLHeadingElement>(null)
-  const pendingFocus = useRef<'delete' | 'form' | 'complete' | null>(null)
+  const pendingFocus = useRef<'delete' | 'form' | 'complete' | 'command' | null>(null)
   const pendingCreation = useRef<number | null>(null)
   const cancelButton = useRef<HTMLButtonElement>(null)
   const formDialog = useRef<HTMLDialogElement>(null)
@@ -247,10 +120,15 @@ export function AppShell() {
     setFormError('')
   }
 
-  function selectView(nextView: NavView, highlightId?: number) {
-    setView(nextView)
+  function clearNotice() {
     setNotice('')
     setNoticeAction(null)
+    setChoices(undefined)
+  }
+
+  function selectView(nextView: NavView, highlightId?: number) {
+    setView(nextView)
+    clearNotice()
     setRecent(highlightId)
   }
 
@@ -360,15 +238,14 @@ export function AppShell() {
         ? deleteTrigger.current
         : target === 'complete'
           ? completeTrigger.current
-          : addTaskButton.current
+          : target === 'command' ? commandInput.current : addTaskButton.current
     deleteTrigger.current = null
     completeTrigger.current = null
     restoreFocus(trigger, statusActionRef.current ?? headingRef.current)
   }, [pendingDelete, saving, loading, view])
 
   function openForm() {
-    setNotice('')
-    setNoticeAction(null)
+    clearNotice()
     if (!formDialog.current) return
     const currentLists = data?.lists ?? []
     pendingCreation.current = null
@@ -486,32 +363,75 @@ export function AppShell() {
     setError(refreshed ? message : `${message} Reload the list before retrying.`)
   }
 
+  async function showCompletion(id: number, listId: number, unchanged: boolean) {
+    if (!await refresh({ id, listId, state: 'done' })) return
+    setRecent(id)
+    if (view === 'today') setTodayCompletedOpen(true)
+    setNotice(unchanged ? 'Task was already completed.' : 'Task completed.')
+    setNoticeAction({ label: 'View in Completed', targetView: 'completed', highlightId: id })
+  }
+
+  async function runCommand(choice?: Candidate) {
+    if (busy || !commandList || !command.trim() || pendingDelete) return
+    const listId = commandList.id
+    headingRef.current?.scrollIntoView({ block: 'nearest' })
+    setSaving(true)
+    clearNotice()
+    setError('')
+    pendingFocus.current = 'command'
+    try {
+      if (choice && (!choices?.action || !todos.some(task =>
+        task.id === choice.id && task.list_id === listId && task.version === choice.version &&
+        task.title === choice.title && !task.deleted_at
+      ))) {
+        throw new Error('The list changed. Check the tasks and send the command again.')
+      }
+      const result = choice && choices?.action
+        ? await applyTaskAction(listId, choice.version, choices.action, choice.id)
+        : await sendCommand(listId, command.trim())
+      if (result.kind === 'clarify') {
+        setChoices(result)
+        setNotice(result.candidates.length
+          ? 'Choose the task you meant.'
+          : 'Try Add tea, Complete tea or Delete #12. Use Add task for dates and times.')
+        return
+      }
+      if (result.kind === 'preview') {
+        const target = todos.find(task => task.id === result.id && task.list_id === listId)
+        if (!target || target.deleted_at || target.title !== result.title) {
+          throw new TypeError('Unverified delete preview.')
+        }
+        setPendingDelete(result)
+      } else if (result.kind === 'applied' && result.action === 'create_todo') {
+        if (await refresh({ id: result.id, listId, state: 'open' })) {
+          setRecent(result.id)
+          setNotice('Task created.')
+          setNoticeAction({ label: 'View in ' + commandList.name, targetView: `list:${listId}`, highlightId: result.id })
+        }
+      } else {
+        await showCompletion(result.id, listId, result.kind === 'unchanged')
+      }
+      setCommand('')
+    } catch (err) {
+      await recover(err, 'Command result uncertain. Check the list before retrying.')
+    } finally {
+      setSaving(false)
+    }
+  }
+
   async function complete(task: Todo, checkbox: HTMLInputElement) {
     if (saving || task.status !== 'open' || task.deleted_at) return
     completeTrigger.current = checkbox
     pendingFocus.current = 'complete'
     setSaving(true)
-    setNotice('')
-    setNoticeAction(null)
+    clearNotice()
     setError('')
     try {
       const result = await applyTaskAction(task.list_id, task.version, 'complete_todo', task.id)
       if ('action' in result && result.action !== 'complete_todo') {
         throw new TypeError('Unexpected action response.')
       }
-      const verified = await refresh({ id: task.id, listId: task.list_id, state: 'done' })
-      if (verified) {
-        setRecent(task.id)
-        if (view === 'today') {
-          setTodayCompletedOpen(true)
-        }
-        setNotice(result.kind === 'unchanged' ? 'Task was already completed.' : 'Task completed.')
-        setNoticeAction({
-          label: 'View in Completed',
-          targetView: 'completed',
-          highlightId: task.id,
-        })
-      }
+      await showCompletion(task.id, task.list_id, result.kind === 'unchanged')
     } catch (err) {
       await recover(err, 'Completion could not be confirmed. Check Completed before retrying.')
     } finally {
@@ -524,8 +444,7 @@ export function AppShell() {
     deleteTrigger.current = button
     pendingFocus.current = 'delete'
     setSaving(true)
-    setNotice('')
-    setNoticeAction(null)
+    clearNotice()
     setError('')
     try {
       const result = await applyTaskAction(task.list_id, task.version, 'delete_todo', task.id)
@@ -544,8 +463,7 @@ export function AppShell() {
     const preview = pendingDelete
     if (!preview || saving) return
     setSaving(true)
-    setNotice('')
-    setNoticeAction(null)
+    clearNotice()
     setError('')
     try {
       const result = await resolveDelete(preview.token, accept)
@@ -590,6 +508,7 @@ export function AppShell() {
   const defaultTasksView: NavView = inboxList ? `list:${inboxList.id}` : 'all'
   const activeListId = getListViewId(view)
   const activeList = activeListId !== null ? lists.find(list => list.id === activeListId) : undefined
+  const commandList = activeList ?? inboxList ?? lists[0]
   const busy = saving || loading
   const inTrash = view === 'trash'
   const pendingDeleteTask = pendingDelete ? todos.find(task => task.id === pendingDelete.id) : undefined
@@ -639,7 +558,15 @@ export function AppShell() {
 
   return (
     <div className={collapsed ? 'app collapsed' : 'app'}>
-      <TopBar demo={data?.mode === 'mock'} collapsed={collapsed} toggle={() => setCollapsed(!collapsed)} />
+      <TopBar collapsed={collapsed} toggle={() => setCollapsed(!collapsed)}>
+        <TaskIsland inputRef={commandInput} text={command} listName={commandList?.name}
+          busy={busy} demo={data?.mode === 'mock'}
+          onEdit={text => {
+            setCommand(text)
+            if (choices) clearNotice()
+          }}
+          onSend={() => void runCommand()} />
+      </TopBar>
       <div className="shell-body">
         <TaskNavigation lists={lists} counts={counts} busy={busy} view={view}
           selectView={selectView} defaultView={defaultTasksView} />
@@ -691,6 +618,19 @@ export function AppShell() {
                 </button>
               )}
             </div>
+
+            {choices && choices.candidates.length > 0 && (
+              <div className="command-choices" role="group" aria-label="Choose a task">
+                {choices.candidates.map(candidate => {
+                  const description = todos.find(task => task.id === candidate.id)?.description
+                  return <button type="button" key={candidate.id} className="status-action" disabled={busy}
+                    onClick={() => void runCommand(candidate)}>
+                    {choices.action === 'delete_todo' ? 'Move to Trash' : 'Complete'} · #{candidate.id} {candidate.title}
+                    {description && ' · ' + description}
+                  </button>
+                })}
+              </div>
+            )}
 
             {error && (
               <div className="error-banner" role="alert">
