@@ -73,17 +73,38 @@ function isSnapshot(value: unknown): value is Snapshot {
     Array.isArray(value.todos) && value.todos.every(isTodo)
 }
 
-async function fetchWithTimeout(
+async function requestJson(
   url: string,
   init: RequestInit,
   timeoutMs = DEFAULT_TIMEOUT_MS,
-): Promise<Response> {
+  onHttpError?: (response: Response) => never,
+): Promise<Record<string, unknown>> {
   const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), timeoutMs)
+  let timedOut = false
+  let triggerTimeout = () => {}
+  const deadline = new Promise<never>((_resolve, reject) => {
+    triggerTimeout = () => {
+      timedOut = true
+      controller.abort()
+      reject(new TypeError('Request timed out.'))
+    }
+  })
+  const timer = setTimeout(triggerTimeout, timeoutMs)
   try {
-    return await fetch(url, { ...init, signal: controller.signal })
+    const response = await Promise.race([
+      fetch(url, { ...init, signal: controller.signal }),
+      deadline,
+    ])
+    if (!response.ok && onHttpError) {
+      void response.body?.cancel().catch(() => {})
+      onHttpError(response)
+    }
+    return await Promise.race([
+      responseBody(response, controller.signal),
+      deadline,
+    ])
   } catch (err) {
-    if (controller.signal.aborted) {
+    if (timedOut || controller.signal.aborted) {
       throw new TypeError('Request timed out.')
     }
     throw err
@@ -93,9 +114,9 @@ async function fetchWithTimeout(
 }
 
 export async function readTasks(timeoutMs = DEFAULT_TIMEOUT_MS): Promise<Snapshot> {
-  const response = await fetchWithTimeout('/api/tasks', { cache: 'no-store' }, timeoutMs)
-  if (!response.ok) throw new Error('Could not load tasks.')
-  const result = await responseBody(response)
+  const result = await requestJson('/api/tasks', { cache: 'no-store' }, timeoutMs, () => {
+    throw new Error('Could not load tasks.')
+  })
   if (!isSnapshot(result)) throw new TypeError('Unconfirmed task list response.')
   return result
 }
@@ -108,11 +129,17 @@ export type UnchangedTask = { kind: 'unchanged'; id: number }
 export type DeletePreview = { kind: 'preview'; token: string; list_id: number; id: number; title: string }
 export type Cancelled = { kind: 'cancelled' }
 
-async function responseBody(response: Response): Promise<Record<string, unknown>> {
+async function responseBody(
+  response: Response,
+  signal?: AbortSignal,
+): Promise<Record<string, unknown>> {
   let result: unknown
   try {
     result = await response.json()
   } catch {
+    if (signal?.aborted) {
+      throw new TypeError('Request timed out.')
+    }
     if (!response.ok) {
       throw new TypeError(`Request failed (${response.status}).`)
     }
@@ -138,12 +165,11 @@ export async function createTask(
   fields: Fields,
   timeoutMs = DEFAULT_TIMEOUT_MS,
 ): Promise<AppliedCreate> {
-  const response = await fetchWithTimeout('/api/actions', {
+  const result = await requestJson('/api/actions', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ list_id: listId, proposal: { action: 'create_todo', ...fields } }),
   }, timeoutMs)
-  const result = await responseBody(response)
   if (result.kind !== 'applied' || result.action !== 'create_todo' ||
       result.list_id !== listId || !isPositiveInt(result.id)) {
     throw new TypeError('Unconfirmed create response.')
@@ -158,12 +184,11 @@ export async function applyTaskAction(
   id: number,
   timeoutMs = DEFAULT_TIMEOUT_MS,
 ): Promise<AppliedTask | UnchangedTask | DeletePreview> {
-  const response = await fetchWithTimeout('/api/actions', {
+  const result = await requestJson('/api/actions', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ list_id: listId, version, proposal: { action, id } }),
   }, timeoutMs)
-  const result = await responseBody(response)
   if (action === 'complete_todo') {
     if (result.kind === 'applied' && result.action === action && result.list_id === listId && result.id === id) {
       return result as AppliedTask
@@ -186,12 +211,11 @@ export async function resolveDelete(
   accept: boolean,
   timeoutMs = DEFAULT_TIMEOUT_MS,
 ): Promise<AppliedTask | Cancelled> {
-  const response = await fetchWithTimeout('/api/confirmations', {
+  const result = await requestJson('/api/confirmations', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ token, accept }),
   }, timeoutMs)
-  const result = await responseBody(response)
   if (!accept && result.kind === 'cancelled') return result as Cancelled
   if (accept && result.kind === 'applied' && result.action === 'delete_todo' &&
       isPositiveInt(result.id) && isPositiveInt(result.list_id)) {
@@ -213,12 +237,11 @@ export async function sendCommand(
   text: string,
   timeoutMs = DEFAULT_TIMEOUT_MS,
 ): Promise<CommandResult> {
-  const response = await fetchWithTimeout('/api/commands', {
+  const result = await requestJson('/api/commands', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ list_id: listId, text }),
   }, timeoutMs)
-  const result = await responseBody(response)
   if (result.kind === 'clarify' && Array.isArray(result.candidates)) {
     const validAction = result.candidates.length === 0
       ? (result.action === undefined || isTaskAction(result.action))

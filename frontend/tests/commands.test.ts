@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { afterEach, it } from 'node:test'
-import { applyTaskAction, resolveDelete, sendCommand } from '../src/api.ts'
+import { applyTaskAction, createTask, resolveDelete, sendCommand } from '../src/api.ts'
 
 const originalFetch = globalThis.fetch
 afterEach(() => { globalThis.fetch = originalFetch })
@@ -75,6 +75,38 @@ it('aborts hung command requests after timeout without auto-retrying', async () 
   }
   await assert.rejects(sendCommand(1, 'add Tea', 20), { name: 'TypeError', message: 'Request timed out.' })
   assert.equal(requests, 1)
+})
+
+function stalledBodyFetch(status: number, state: { requests: number; aborted: boolean }) {
+  return async (_url: string | URL | Request, init?: RequestInit) => {
+    state.requests += 1
+    return new Response(new ReadableStream({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode('{'))
+        init?.signal?.addEventListener('abort', () => {
+          state.aborted = true
+          controller.error(new DOMException('Aborted', 'AbortError'))
+        })
+      },
+    }), { status, headers: { 'Content-Type': 'application/json' } })
+  }
+}
+
+it('aborts stalled POST response bodies after 200 and error headers without auto-retrying', async () => {
+  const cases: Array<[string, number, () => Promise<unknown>]> = [
+    ['sendCommand 200', 200, () => sendCommand(1, 'add Test', 20)],
+    ['sendCommand 502', 502, () => sendCommand(1, 'add Test', 20)],
+    ['createTask 200', 200, () => createTask(1, { title: 'Test', description: null, due_date: null, due_time: null }, 20)],
+    ['applyTaskAction 200', 200, () => applyTaskAction(1, 1, 'complete_todo', 5, 20)],
+    ['resolveDelete 200', 200, () => resolveDelete('tok', true, 20)],
+  ]
+  for (const [label, status, call] of cases) {
+    const state = { requests: 0, aborted: false }
+    globalThis.fetch = stalledBodyFetch(status, state)
+    await assert.rejects(call, { name: 'TypeError', message: 'Request timed out.' }, label)
+    assert.equal(state.aborted, true, `${label} must abort signal`)
+    assert.equal(state.requests, 1, `${label} must not auto-retry`)
+  }
 })
 
 it('rejects non-positive delete confirmation ids and whitespace action previews', async () => {

@@ -150,4 +150,27 @@ describe('readTasks', () => {
       message: 'Request timed out.',
     })
   })
+
+  it('aborts stalled GET /api/tasks response body after headers within the full deadline', async () => {
+    let requests = 0
+    let aborted = false
+    globalThis.fetch = async (_url, init) => {
+      requests += 1
+      return new Response(new ReadableStream({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode('{'))
+          init?.signal?.addEventListener('abort', () => {
+            aborted = true
+            controller.error(new DOMException('Aborted', 'AbortError'))
+          })
+        },
+      }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+    }
+    await assert.rejects(() => readTasks(20), {
+      name: 'TypeError',
+      message: 'Request timed out.',
+    })
+    assert.equal(aborted, true)
+    assert.equal(requests, 1)
+  })
 })
