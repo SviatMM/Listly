@@ -6,8 +6,9 @@ from pathlib import Path
 
 @contextmanager
 def connection(path: Path):
-    with closing(sqlite3.connect(path)) as db:
+    with closing(sqlite3.connect(path, timeout=5.0)) as db:
         db.row_factory = sqlite3.Row
+        db.execute("PRAGMA busy_timeout = 5000")
         db.execute("PRAGMA foreign_keys = ON")
         with db:
             yield db

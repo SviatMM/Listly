@@ -16,6 +16,7 @@ MAX_MULTIPART_PARTS = 8
 MIN_AUDIO_BYTES = 32
 
 LANGUAGE_PATTERN = re.compile(r"^[a-z]{2}(?:-[A-Z]{2})?$")
+ALLOWED_LANGUAGES = frozenset({"uk", "en"})
 
 # Allowed audio MIME types mapped to canonical extension and magic-byte verifier.
 ALLOWED_MIME_EXTENSIONS: dict[str, str] = {
@@ -110,7 +111,10 @@ def _parse_language(raw: str | None) -> str | None:
         return None
     if not LANGUAGE_PATTERN.fullmatch(cleaned):
         raise ActionError(422, "invalid_request", "Unsupported language tag.")
-    return cleaned.split("-", 1)[0]
+    base = cleaned.split("-", 1)[0]
+    if base not in ALLOWED_LANGUAGES:
+        raise ActionError(422, "invalid_request", "Unsupported language tag.")
+    return base
 
 
 def parse_multipart_audio(content_type: str, body: bytes) -> AudioUpload:

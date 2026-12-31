@@ -2,6 +2,7 @@ import asyncio
 from contextlib import asynccontextmanager
 from pathlib import Path
 import sqlite3
+from urllib.parse import urlparse
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
@@ -35,13 +36,26 @@ def error(status: int, code: str, message: str) -> JSONResponse:
     return JSONResponse(status_code=status, content={"code": code, "message": message})
 
 
+def _check_local_origin(request: Request) -> None:
+    """Block cross-site browser requests (especially multipart CORS simple requests)."""
+    fetch_site = (request.headers.get("sec-fetch-site") or "").strip().lower()
+    if fetch_site == "cross-site":
+        raise ActionError(403, "forbidden_origin", "Cross-site requests are not allowed.")
+    origin = (request.headers.get("origin") or "").strip()
+    if not origin:
+        return
+    parsed = urlparse(origin)
+    if parsed.scheme not in ("http", "https") or parsed.hostname not in ("127.0.0.1", "localhost", "::1"):
+        raise ActionError(403, "forbidden_origin", "Cross-site requests are not allowed.")
+
+
 def _validate_transcript(raw_text: str) -> str:
     if not isinstance(raw_text, str):
         raise ProviderResponseError("Could not read transcription response.")
     if _has_surrogate(raw_text) or _FORBIDDEN_CMD_CHARS.search(raw_text):
         raise ProviderResponseError("Could not read transcription response.")
     cleaned = " ".join(raw_text.split()).strip()
-    if not cleaned:
+    if not cleaned or not any(ch.isalnum() for ch in cleaned):
         raise NoSpeechError()
     if len(cleaned) > MAX_COMMAND_LENGTH:
         raise ActionError(
@@ -115,7 +129,8 @@ def create_app(
         return store.read_snapshot(path, mode=resolved_settings.action_mode)
 
     @app.post("/api/commands")
-    def commands(body: CommandRequest):
+    def commands(body: CommandRequest, request: Request):
+        _check_local_origin(request)
         return handle_command(
             body,
             actions,
@@ -125,6 +140,7 @@ def create_app(
 
     @app.post("/api/transcribe")
     async def transcribe(request: Request):
+        _check_local_origin(request)
         upload = await read_bounded_audio_request(request)
         try:
             raw_text = await asyncio.to_thread(

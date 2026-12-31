@@ -112,6 +112,8 @@ export function AppShell() {
   const initializedView = useRef(false)
   const refreshGuard = useRef(createLatestRequestGuard())
   const voiceGuard = useRef(createLatestRequestGuard())
+  const voiceActiveRef = useRef(false)
+  const commandInFlightRef = useRef(false)
   const mediaStreamRef = useRef<MediaStream | null>(null)
   const mediaRecorderRef = useRef<MediaRecorder | null>(null)
   const voiceAbortRef = useRef<AbortController | null>(null)
@@ -206,6 +208,7 @@ export function AppShell() {
 
   function cancelVoice(silent = false) {
     const previousState = voiceState
+    voiceActiveRef.current = false
     voiceGuard.current.start()
     voiceListIdRef.current = null
     voiceAbortRef.current?.abort()
@@ -281,11 +284,17 @@ export function AppShell() {
 
   useEffect(() => {
     void refresh()
-    return () => {
+    const cleanup = () => {
+      voiceActiveRef.current = false
       voiceGuard.current.start()
       voiceAbortRef.current?.abort()
       voiceAbortRef.current = null
       stopVoiceHardware()
+    }
+    window.addEventListener('pagehide', cleanup)
+    return () => {
+      window.removeEventListener('pagehide', cleanup)
+      cleanup()
     }
   }, [])
 
@@ -503,7 +512,7 @@ export function AppShell() {
   }
 
   async function startVoice() {
-    if (busy || voiceState !== 'idle' || !commandList || pendingDelete) return
+    if (busy || voiceActiveRef.current || voiceState !== 'idle' || !commandList || pendingDelete) return
     clearNotice()
     setError('')
     if (!isVoiceSupported()) {
@@ -512,6 +521,7 @@ export function AppShell() {
       return
     }
 
+    voiceActiveRef.current = true
     const requestId = voiceGuard.current.start()
     const capturedListId = commandList.id
     voiceListIdRef.current = capturedListId
@@ -524,6 +534,7 @@ export function AppShell() {
       stream = await navigator.mediaDevices.getUserMedia({ audio: true })
     } catch (err) {
       if (!voiceGuard.current.isLatest(requestId)) return
+      voiceActiveRef.current = false
       voiceListIdRef.current = null
       setVoiceState('idle')
       setNotice('')
@@ -552,6 +563,7 @@ export function AppShell() {
     } catch (err) {
       stopStreamTracks(stream)
       mediaStreamRef.current = null
+      voiceActiveRef.current = false
       voiceListIdRef.current = null
       setVoiceState('idle')
       setNotice('')
@@ -572,6 +584,7 @@ export function AppShell() {
     recorder.onerror = () => {
       if (!voiceGuard.current.isLatest(requestId)) return
       stopVoiceHardware()
+      voiceActiveRef.current = false
       voiceListIdRef.current = null
       setVoiceState('idle')
       setRecordingSeconds(0)
@@ -591,6 +604,7 @@ export function AppShell() {
       const audioBlob = new Blob(chunks, { type: blobType })
       setRecordingSeconds(0)
       if (audioBlob.size === 0) {
+        voiceActiveRef.current = false
         voiceListIdRef.current = null
         setVoiceState('idle')
         setNotice('')
@@ -599,6 +613,7 @@ export function AppShell() {
         return
       }
       if (audioBlob.size > MAX_AUDIO_BYTES) {
+        voiceActiveRef.current = false
         voiceListIdRef.current = null
         setVoiceState('idle')
         setNotice('')
@@ -641,6 +656,7 @@ export function AppShell() {
             voiceAbortRef.current = null
           }
           if (voiceGuard.current.isLatest(requestId)) {
+            voiceActiveRef.current = false
             setVoiceState('idle')
             focusCommandLater()
           }
@@ -652,6 +668,7 @@ export function AppShell() {
       recorder.start()
     } catch (err) {
       stopVoiceHardware()
+      voiceActiveRef.current = false
       voiceListIdRef.current = null
       setVoiceState('idle')
       setNotice('')
@@ -690,7 +707,8 @@ export function AppShell() {
   }
 
   async function runCommand(choice?: Candidate) {
-    if (busy || voiceState !== 'idle' || !commandList || !command.trim() || pendingDelete) return
+    if (busy || commandInFlightRef.current || voiceState !== 'idle' || !commandList || !command.trim() || pendingDelete) return
+    commandInFlightRef.current = true
     const capturedId = voiceListIdRef.current
     const targetList = (capturedId !== null ? lists.find(item => item.id === capturedId) : undefined) ?? commandList
     const listId = targetList.id
@@ -734,6 +752,7 @@ export function AppShell() {
     } catch (err) {
       await recover(err, 'Command result uncertain. Check the list before retrying.')
     } finally {
+      commandInFlightRef.current = false
       setSaving(false)
     }
   }

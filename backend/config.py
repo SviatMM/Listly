@@ -3,6 +3,7 @@ from dataclasses import dataclass
 import os
 from pathlib import Path
 from typing import Literal, Mapping
+from urllib.parse import urlparse
 
 ActionMode = Literal["mock", "live"]
 
@@ -80,7 +81,10 @@ class Settings:
         model_key = _clean_optional(merged.get("MODEL_API_KEY"))
         stt_key = _clean_optional(merged.get("STT_API_KEY")) or model_key
         base_url = (_clean_optional(merged.get("OPENAI_BASE_URL")) or DEFAULT_OPENAI_BASE_URL).rstrip("/")
-        if not base_url.startswith(("https://", "http://127.0.0.1", "http://localhost")):
+        parsed = urlparse(base_url)
+        valid_https = parsed.scheme == "https" and bool(parsed.hostname)
+        valid_local = parsed.scheme == "http" and parsed.hostname in ("127.0.0.1", "localhost")
+        if not (valid_https or valid_local) or parsed.username or parsed.password:
             raise ValueError("OPENAI_BASE_URL must use https:// (or localhost for local testing).")
 
         return cls(

@@ -16,6 +16,8 @@ from .schemas import (
 
 PROPOSAL = TypeAdapter(CreateProposal | TaskSelection)
 MAX_ID = 2**63 - 1
+MAX_LIVE_CANDIDATES = 100
+MAX_LIVE_CANDIDATE_CHARS = 12_000
 VERBS = {
     "додай": "create_todo", "створи": "create_todo", "add": "create_todo", "create": "create_todo",
     "заверши": "complete_todo", "виконай": "complete_todo", "complete": "complete_todo",
@@ -48,17 +50,18 @@ BULK_COMMAND = re.compile(
     re.I,
 )
 COMPOUND_CLAUSE = re.compile(
-    r"(?:\b(?:and|then|та|і|й|а\s+також|потім)\b|,)\s+"
+    r"(?:\b(?:and|then|та|і|й|а\s+також|потім)\b|[,(/–—-])\s*"
     r"(?:add|create|complete|finish|delete|remove|додай|створи|заверши|виконай|видали|прибери)\b",
     re.I,
 )
 EDGE_PUNCT = ".,!?;:\"'()[]{}«»…—–-“”‘’"
+APOSTROPHES = str.maketrans({"\u2019": "'", "\u02bc": "'", "\u2018": "'"})
 
 ProposeFn = Callable[[str, list[dict]], Any]
 
 
 def normalize(text: str) -> str:
-    return " ".join(unicodedata.normalize("NFC", text).split()).casefold()
+    return " ".join(unicodedata.normalize("NFC", text).translate(APOSTROPHES).split()).casefold()
 
 
 def _word_tokens(text: str) -> list[str]:
@@ -242,6 +245,29 @@ def _handle_mock_command(
     ))
 
 
+def _bounded_provider_candidates(cleaned_text: str, rows: list[dict]) -> list[dict]:
+    """Send only bounded minimal [{id, title}] context from the active list to the LLM."""
+    text_tokens = set(_word_tokens(cleaned_text))
+
+    def sort_key(row: dict) -> tuple[int, int, int]:
+        title_tokens = set(_word_tokens(row["title"]))
+        overlap = len(text_tokens & title_tokens)
+        return (-overlap, 1 if row["status"] == "done" else 0, row["id"])
+
+    ordered = sorted(rows, key=sort_key)
+    selected: list[dict] = []
+    total_chars = 0
+    for row in ordered:
+        if len(selected) >= MAX_LIVE_CANDIDATES:
+            break
+        title = row["title"]
+        if selected and total_chars + len(title) > MAX_LIVE_CANDIDATE_CHARS:
+            break
+        selected.append({"id": row["id"], "title": title})
+        total_chars += len(title)
+    return selected
+
+
 def _handle_live_command(
     body: CommandRequest,
     actions: Actions,
@@ -264,8 +290,7 @@ def _handle_live_command(
         raise ActionError(503, "unavailable", "Live AI command provider is not configured on the server.")
 
     # Never send the database, versions, descriptions, deadlines, other lists, or Trash.
-    ranked = sorted(rows, key=lambda r: (r["status"] == "done", r["id"]))
-    minimal_candidates = [{"id": r["id"], "title": r["title"]} for r in ranked]
+    minimal_candidates = _bounded_provider_candidates(cleaned_text, rows)
     try:
         raw = _invoke_provider(provider, cleaned_text, minimal_candidates)
     except ActionError:

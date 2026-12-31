@@ -213,6 +213,7 @@ class OpenAICommandProvider:
                 transport=self.transport,
                 timeout=timeout,
                 verify=True,
+                follow_redirects=False,
             ) as client:
                 response = client.post(
                     f"{self.base_url}/responses",
@@ -284,6 +285,7 @@ class OpenAITranscriber:
                 transport=self.transport,
                 timeout=timeout,
                 verify=True,
+                follow_redirects=False,
             ) as client:
                 response = client.post(
                     f"{self.base_url}/audio/transcriptions",

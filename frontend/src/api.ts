@@ -316,6 +316,8 @@ function audioFilename(mime: string): string {
   return `recording${AUDIO_EXTENSIONS[base] ?? '.webm'}`
 }
 
+const FORBIDDEN_TRANSCRIPT_CHARS = /[\x00-\x08\x0e-\x1f\x7f\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/
+
 export async function transcribeAudio(
   audio: Blob,
   options?: { language?: string; signal?: AbortSignal; timeoutMs?: number },
@@ -332,7 +334,11 @@ export async function transcribeAudio(
     undefined,
     options?.signal,
   )
-  if (!isNonEmptyString(result.text)) {
+  if (
+    !isNonEmptyString(result.text) ||
+    FORBIDDEN_TRANSCRIPT_CHARS.test(result.text) ||
+    result.text.trim().length > 500
+  ) {
     throw new TypeError('Unconfirmed transcription response.')
   }
   return result.text.trim()
