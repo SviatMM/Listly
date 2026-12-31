@@ -188,15 +188,13 @@ function EmptyState({
   title,
   description,
 }: {
-  icon: IconName
+  icon?: IconName
   title: string
   description?: string
 }) {
   return (
     <div className="empty-state">
-      <div className="empty-icon">
-        <Icon name={icon} size={22} />
-      </div>
+      {icon && <div className="empty-icon"><Icon name={icon} size={22} /></div>}
       <h2>{title}</h2>
       {description && <p>{description}</p>}
     </div>
@@ -709,11 +707,7 @@ export function AppShell() {
             {data && todayData && (
               <>
                 {todayData.open.length === 0 && todayData.completed.length === 0 ? (
-                  <EmptyState
-                    icon="today"
-                    title="Nothing scheduled for today"
-                    description="Choose Add task to create a task due today."
-                  />
+                  <EmptyState title="Nothing scheduled for today" />
                 ) : (
                   <>
                     <section className="task-section" aria-label="Open tasks for today">
