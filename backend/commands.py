@@ -51,9 +51,9 @@ BULK_COMMAND = re.compile(
     r")(?!\w)",
     re.I,
 )
+_VERB_ALT = "|".join(sorted((re.escape(v) for v in NATURAL_VERBS), key=len, reverse=True))
 COMPOUND_CLAUSE = re.compile(
-    r"(?:\b(?:and|then|та|і|й|а\s+також|потім)\b|[,(/–—-])\s*"
-    r"(?:add|create|complete|finish|delete|remove|додай|створи|заверши|виконай|видали|прибери)\b",
+    rf"(?:\b(?:and|then|та|і|й|а\s+також|потім)\b|[.,!?:|(/–—-])\s*(?:{_VERB_ALT})\b",
     re.I,
 )
 EXCLUSION_PATTERN = re.compile(
@@ -77,11 +77,51 @@ TARGET_WRAPPER_WORDS = frozenset({
     "будь", "ласка", "просто", "зараз", "вже", "привіт",
     "the", "a", "an", "this", "that", "my", "task", "todo", "item", "note", "number", "id",
     "цю", "цей", "це", "моє", "мою", "мій", "задачу", "задача", "завдання", "запис", "пункт", "номер",
-    "as", "done", "completed", "finished", "off", "out", "up", "from", "in", "on",
-    "to", "trash", "list", "inbox", "here",
-    "як", "виконану", "виконаним", "виконаною", "виконане", "завершену", "завершеним", "готовою",
-    "готовим", "готово", "зроблено", "зробленою", "зі", "з", "у", "в", "до", "списку", "кошик", "кошика",
+    "here",
 })
+_SHARED_WRAPPER_PHRASES: tuple[tuple[str, ...], ...] = (
+    ("from", "the", "list"),
+    ("from", "my", "list"),
+    ("in", "the", "list"),
+    ("in", "my", "list"),
+    ("from", "inbox"),
+    ("from", "list"),
+    ("in", "inbox"),
+    ("зі", "списку"),
+    ("з", "списку"),
+    ("в", "списку"),
+    ("у", "списку"),
+    ("у", "inbox"),
+    ("в", "inbox"),
+)
+ACTION_WRAPPER_PHRASES: dict[str, tuple[tuple[str, ...], ...]] = {
+    "complete_todo": (
+        ("as", "completed"),
+        ("as", "finished"),
+        ("as", "done"),
+        ("як", "виконану"),
+        ("як", "виконаним"),
+        ("як", "виконаною"),
+        ("як", "виконане"),
+        ("як", "завершену"),
+        ("як", "завершеним"),
+        ("як", "готову"),
+        ("як", "готовою"),
+        ("completed",),
+        ("finished",),
+        ("done",),
+        ("off",),
+        ("готово",),
+        ("зроблено",),
+    ) + _SHARED_WRAPPER_PHRASES,
+    "delete_todo": (
+        ("to", "the", "trash"),
+        ("to", "trash"),
+        ("до", "кошика"),
+        ("у", "кошик"),
+        ("в", "кошик"),
+    ) + _SHARED_WRAPPER_PHRASES,
+}
 EDGE_PUNCT = ".,!?;:\"'()[]{}«»…—–-“”‘’"
 APOSTROPHES = str.maketrans({"\u2019": "'", "\u02bc": "'", "\u2018": "'"})
 
@@ -138,6 +178,28 @@ def _extract_single_explicit_id(text: str) -> tuple[int | None, bool]:
     if value <= 0 or value > MAX_ID:
         return None, False
     return value, True
+
+
+def _only_allowed_wrapper(tokens: list[str], action: str) -> bool:
+    """Verify tokens outside a matched #id or title consist solely of safe action-scoped wrappers."""
+    phrases = ACTION_WRAPPER_PHRASES.get(action, ())
+    i = 0
+    n = len(tokens)
+    while i < n:
+        matched = False
+        for phrase in phrases:
+            size = len(phrase)
+            if i + size <= n and tuple(tokens[i : i + size]) == phrase:
+                i += size
+                matched = True
+                break
+        if matched:
+            continue
+        if tokens[i] in TARGET_WRAPPER_WORDS:
+            i += 1
+            continue
+        return False
+    return True
 
 
 def _has_compound_action(text: str) -> bool:
@@ -356,8 +418,14 @@ def _handle_live_command(
         return clarify
 
     if leading in ("complete_todo", "delete_todo") and explicit_id is not None:
-        id_tokens = [tok for tok in payload_tokens if not EXPLICIT_ID.fullmatch(tok)]
-        if any(tok not in TARGET_WRAPPER_WORDS for tok in id_tokens):
+        id_positions = [i for i, tok in enumerate(payload_tokens) if EXPLICIT_ID.fullmatch(tok)]
+        if len(id_positions) != 1:
+            return clarify
+        pos = id_positions[0]
+        if not (
+            _only_allowed_wrapper(payload_tokens[:pos], leading)
+            and _only_allowed_wrapper(payload_tokens[pos + 1 :], leading)
+        ):
             return clarify
 
     if provider is None:
@@ -456,8 +524,10 @@ def _handle_live_command(
     if len(selected_spans) != 1:
         return clarify
     start, end = selected_spans[0]
-    outside_tokens = payload_tokens[:start] + payload_tokens[end:]
-    if any(tok not in TARGET_WRAPPER_WORDS for tok in outside_tokens):
+    if not (
+        _only_allowed_wrapper(payload_tokens[:start], proposal.action)
+        and _only_allowed_wrapper(payload_tokens[end:], proposal.action)
+    ):
         return clarify
 
     return actions.execute(SelectionRequest(

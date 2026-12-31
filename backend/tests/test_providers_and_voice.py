@@ -759,29 +759,39 @@ def test_audit_p1_regressions_negations_disjoint_multi_targets_redirects_and_lar
 
 
 @pytest.mark.parametrize(
-    "title,command_text,action",
+    "title,command_text,action,expect_zero_calls",
     [
         # Exact Dot P1 reproductions on fresh disposable SQLite
-        ("Tea", "Complete anything except #1", "complete_todo"),
-        ("Tea", "Complete the other task, not Tea", "complete_todo"),
-        ("чай", "Заверши іншу задачу, не чай", "complete_todo"),
+        ("Tea", "Complete anything except #1", "complete_todo", True),
+        ("Tea", "Complete the other task, not Tea", "complete_todo", True),
+        ("чай", "Заверши іншу задачу, не чай", "complete_todo", True),
         # Additional UA/EN post-verb exclusion, negation, contrast, and relational bypasses
-        ("Tea", "Complete excluding #1", "complete_todo"),
-        ("Tea", "Complete not-Tea", "complete_todo"),
-        ("Tea", "Complete the task after #1", "complete_todo"),
-        ("Tea", "Complete the task after Tea", "complete_todo"),
-        ("Tea", "Delete anything except #1", "delete_todo"),
-        ("Tea", "Delete the other task, not Tea", "delete_todo"),
-        ("чай", "Видали іншу задачу, не чай", "delete_todo"),
-        ("чай", "Видали задачу крім №1", "delete_todo"),
-        ("чай", "Заверши окрім #1", "complete_todo"),
-        ("чай", "Видали задачу кроме чай", "delete_todo"),
-        ("чай", "Заверши задачу замість чай", "complete_todo"),
-        ("чай", "Заверши задачу після №1", "complete_todo"),
+        ("Tea", "Complete excluding #1", "complete_todo", True),
+        ("Tea", "Complete not-Tea", "complete_todo", True),
+        ("Tea", "Complete the task after #1", "complete_todo", True),
+        ("Tea", "Complete the task after Tea", "complete_todo", False),
+        ("Tea", "Complete up to #1", "complete_todo", True),
+        ("Tea", "Complete up to Tea", "complete_todo", False),
+        ("Tea", "Complete Tea to trash", "complete_todo", False),
+        ("Tea", "Delete anything except #1", "delete_todo", True),
+        ("Tea", "Delete the other task, not Tea", "delete_todo", True),
+        ("Tea", "Delete up to #1", "delete_todo", True),
+        ("Tea", "Delete Tea as done", "delete_todo", False),
+        ("чай", "Видали іншу задачу, не чай", "delete_todo", True),
+        ("чай", "Видали задачу крім №1", "delete_todo", True),
+        ("чай", "Заверши окрім #1", "complete_todo", True),
+        ("чай", "Видали задачу кроме чай", "delete_todo", True),
+        ("чай", "Заверши задачу замість чай", "complete_todo", True),
+        ("чай", "Заверши задачу після №1", "complete_todo", True),
+        ("чай", "Заверши задачу до #1", "complete_todo", True),
+        ("чай", "Заверши до #1", "complete_todo", True),
+        ("чай", "Заверши задачу до чай", "complete_todo", False),
+        ("чай", "Видали задачу до #1", "delete_todo", True),
+        ("чай", "Видали до чай кошика", "delete_todo", False),
     ],
 )
 def test_post_verb_negation_exclusion_and_relational_targets_never_mutate(
-    tmp_path, title, command_text, action
+    tmp_path, title, command_text, action, expect_zero_calls
 ):
     provider_calls = 0
 
@@ -806,6 +816,46 @@ def test_post_verb_negation_exclusion_and_relational_targets_never_mutate(
         res = client.post("/api/commands", json={"list_id": 1, "text": command_text})
         assert res.status_code == 200
         assert res.json() == {"kind": "clarify", "candidates": []}
+        if expect_zero_calls:
+            assert provider_calls == 0
+        assert client.get("/api/tasks").json() == before
+
+
+@pytest.mark.parametrize(
+    "command_text,proposed_title",
+    [
+        ("Add milk. Delete tea.", "milk"),
+        ("Додай молоко. Видали чай.", "молоко"),
+        ("Add milk and mark tea done", "milk"),
+        ("Додай молоко і закрий чай", "молоко"),
+        ("Add milk! Complete tea", "milk"),
+        ("Add milk? Delete tea", "milk"),
+        ("Add milk | trash tea", "milk"),
+    ],
+)
+def test_compound_commands_with_stt_punctuation_and_natural_verbs_never_mutate(
+    tmp_path, command_text, proposed_title
+):
+    provider_calls = 0
+
+    def eager_provider(_text: str, _candidates: list[dict]) -> dict:
+        nonlocal provider_calls
+        provider_calls += 1
+        return {"action": "create_todo", "title": proposed_title}
+
+    app = create_app(
+        tmp_path / "compound.db",
+        propose_fn=eager_provider,
+        settings=Settings(action_mode="live"),
+    )
+    with TestClient(app) as client:
+        client.post("/api/actions", json={"list_id": 1, "proposal": {"action": "create_todo", "title": "tea"}})
+        before = client.get("/api/tasks").json()
+
+        res = client.post("/api/commands", json={"list_id": 1, "text": command_text})
+        assert res.status_code == 200
+        assert res.json() == {"kind": "clarify", "candidates": []}
+        assert provider_calls == 0
         assert client.get("/api/tasks").json() == before
 
 
