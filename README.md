@@ -38,6 +38,7 @@ npm --prefix frontend run dev
 
 ```sh
 .venv/bin/python -m pytest -q backend/tests
+npm --prefix frontend test
 npm --prefix frontend run build
 ```
 
