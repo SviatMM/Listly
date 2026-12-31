@@ -34,3 +34,25 @@ class CreateRequest(BaseModel):
 
     list_id: int = Field(gt=0, le=2**63 - 1)
     proposal: CreateTodo
+
+
+class TaskSelection(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+
+    action: Literal["complete_todo", "delete_todo"]
+    id: int = Field(gt=0, le=2**63 - 1)
+
+
+class SelectionRequest(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+
+    list_id: int = Field(gt=0, le=2**63 - 1)
+    version: int = Field(gt=0, le=2**63 - 1)
+    proposal: TaskSelection
+
+
+class ConfirmationRequest(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+
+    token: str = Field(min_length=1)
+    accept: bool

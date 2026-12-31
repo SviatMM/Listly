@@ -1,5 +1,6 @@
 import sqlite3
 from contextlib import closing, contextmanager
+from datetime import datetime, timezone
 from pathlib import Path
 
 
@@ -57,3 +58,49 @@ def create_todo(
             (title, description, due_date, due_time, list_id),
         )
         return cursor.lastrowid if cursor.rowcount == 1 else None
+
+
+def get_active_todo(path: Path, list_id: int, task_id: int) -> dict | None:
+    with connection(path) as db:
+        row = db.execute(
+            "SELECT id, list_id, title, status, version FROM todos "
+            "WHERE id = ? AND list_id = ? AND deleted_at IS NULL",
+            (task_id, list_id),
+        ).fetchone()
+        return dict(row) if row else None
+
+
+def complete_todo(path: Path, list_id: int, task_id: int, version: int) -> str:
+    """Return applied, unchanged, not_found, or conflict after an atomic check/update."""
+    with connection(path) as db:
+        db.execute("BEGIN IMMEDIATE")
+        row = db.execute(
+            "SELECT status, version FROM todos WHERE id = ? AND list_id = ? "
+            "AND deleted_at IS NULL",
+            (task_id, list_id),
+        ).fetchone()
+        if row is None:
+            return "not_found"
+        if row["version"] != version:
+            return "conflict"
+        if row["status"] == "done":
+            return "unchanged"
+        changed = db.execute(
+            "UPDATE todos SET status = 'done', version = version + 1 "
+            "WHERE id = ? AND list_id = ? AND version = ? "
+            "AND status = 'open' AND deleted_at IS NULL",
+            (task_id, list_id, version),
+        ).rowcount
+        return "applied" if changed == 1 else "conflict"
+
+
+def soft_delete_todo(path: Path, list_id: int, task_id: int, version: int) -> str:
+    """A stale or missing preview target is a conflict, never a different task."""
+    deleted_at = datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+    with connection(path) as db:
+        changed = db.execute(
+            "UPDATE todos SET deleted_at = ?, version = version + 1 "
+            "WHERE id = ? AND list_id = ? AND version = ? AND deleted_at IS NULL",
+            (deleted_at, task_id, list_id, version),
+        ).rowcount
+        return "applied" if changed == 1 else "conflict"
