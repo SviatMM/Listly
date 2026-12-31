@@ -1,0 +1,231 @@
+import assert from 'node:assert/strict'
+import { describe, it } from 'node:test'
+import type { TaskList, Todo } from '../src/api.ts'
+import {
+  addDaysIso,
+  computeSidebarCounts,
+  formatDisplayTime,
+  formatHeaderDate,
+  formatShortDate,
+  formatUpcomingHeading,
+  getListViewId,
+  getLocalIsoDate,
+  isOverdue,
+  parseIsoDateParts,
+  selectFlatTasks,
+  selectTodayTasks,
+  selectUpcomingGroups,
+  viewIncludesTask,
+} from '../src/taskViews.ts'
+
+function makeTodo(overrides: Partial<Todo> & { id: number }): Todo {
+  return {
+    title: `Task ${overrides.id}`,
+    description: null,
+    due_date: null,
+    due_time: null,
+    list_id: 1,
+    status: 'open',
+    deleted_at: null,
+    version: 1,
+    ...overrides,
+  }
+}
+
+const SAMPLE_LISTS: TaskList[] = [
+  { id: 1, name: 'Inbox' },
+  { id: 2, name: 'Work' },
+  { id: 3, name: 'Empty' },
+]
+
+describe('date helpers', () => {
+  it('formats local date parts without UTC shifts', () => {
+    const localDate = new Date(2026, 11, 31, 0, 15, 0)
+    assert.equal(getLocalIsoDate(localDate), '2026-12-31')
+    assert.equal(getLocalIsoDate(new Date(2027, 0, 5, 23, 59, 0)), '2027-01-05')
+  })
+
+  it('parses strictly valid calendar dates and rejects invalid ones', () => {
+    assert.deepEqual(parseIsoDateParts('2028-02-29'), { year: 2028, month: 2, day: 29 })
+    assert.equal(parseIsoDateParts('2027-02-29'), null)
+    assert.equal(parseIsoDateParts('2026-04-31'), null)
+    assert.equal(parseIsoDateParts('2026-13-01'), null)
+    assert.equal(parseIsoDateParts('2026-1-5'), null)
+    assert.equal(parseIsoDateParts('not-a-date'), null)
+  })
+
+  it('adds days across month, year, and leap-day boundaries', () => {
+    assert.equal(addDaysIso('2026-06-30', 1), '2026-07-01')
+    assert.equal(addDaysIso('2026-12-31', 1), '2027-01-01')
+    assert.equal(addDaysIso('2027-01-01', -1), '2026-12-31')
+    assert.equal(addDaysIso('2028-02-28', 1), '2028-02-29')
+    assert.equal(addDaysIso('2028-02-29', 1), '2028-03-01')
+    assert.equal(addDaysIso('2027-02-28', 1), '2027-03-01')
+    assert.throws(() => addDaysIso('2027-02-29', 1), RangeError)
+  })
+})
+
+describe('display formatting', () => {
+  it('formats header, short dates, and upcoming headings', () => {
+    assert.equal(formatHeaderDate('2026-06-10'), 'Wednesday, June 10')
+
+    assert.equal(formatShortDate('2026-12-31', '2026-12-31'), 'Today, Dec 31')
+    assert.equal(formatShortDate('2027-01-01', '2026-12-31'), 'Tomorrow, Jan 1')
+    assert.equal(formatShortDate('2026-06-15', '2026-06-10'), 'Jun 15')
+    assert.equal(formatShortDate('2027-01-03', '2026-12-31'), 'Jan 3, 2027')
+
+    assert.equal(formatUpcomingHeading('2026-06-11', '2026-06-10'), 'Tomorrow · June 11')
+    assert.equal(formatUpcomingHeading('2027-01-01', '2026-12-31'), 'Tomorrow · Jan 1, 2027')
+    assert.equal(formatUpcomingHeading('2026-06-12', '2026-06-10'), 'Friday, June 12')
+    assert.equal(formatUpcomingHeading('2027-01-03', '2026-12-31'), 'Sunday, January 3, 2027')
+  })
+
+  it('formats 24-hour times into 12-hour labels and preserves invalid input', () => {
+    assert.equal(formatDisplayTime('00:00'), '12:00 AM')
+    assert.equal(formatDisplayTime('00:05'), '12:05 AM')
+    assert.equal(formatDisplayTime('09:05'), '9:05 AM')
+    assert.equal(formatDisplayTime('12:00'), '12:00 PM')
+    assert.equal(formatDisplayTime('15:30'), '3:30 PM')
+    assert.equal(formatDisplayTime('23:59'), '11:59 PM')
+    assert.equal(formatDisplayTime('24:00'), '24:00')
+    assert.equal(formatDisplayTime('invalid'), 'invalid')
+  })
+})
+
+describe('task selectors and counts', () => {
+  const todayIso = '2026-12-31'
+  const todos: Todo[] = [
+    makeTodo({ id: 1, title: 'Undated inbox', list_id: 1 }),
+    makeTodo({ id: 2, title: 'Overdue open', list_id: 1, due_date: '2026-12-30' }),
+    makeTodo({ id: 3, title: 'Today timeless low', list_id: 1, due_date: todayIso }),
+    makeTodo({ id: 4, title: 'Today 14:00', list_id: 2, due_date: todayIso, due_time: '14:00' }),
+    makeTodo({ id: 5, title: 'Today 09:00', list_id: 1, due_date: todayIso, due_time: '09:00' }),
+    makeTodo({ id: 6, title: 'Today timeless high', list_id: 2, due_date: todayIso }),
+    makeTodo({ id: 7, title: 'Today done late', list_id: 1, status: 'done', due_date: todayIso, due_time: '16:00' }),
+    makeTodo({ id: 8, title: 'Today done timeless', list_id: 1, status: 'done', due_date: todayIso }),
+    makeTodo({ id: 9, title: 'Today done early', list_id: 2, status: 'done', due_date: todayIso, due_time: '08:00' }),
+    makeTodo({ id: 10, title: 'Tomorrow timeless', list_id: 1, due_date: '2027-01-01' }),
+    makeTodo({ id: 11, title: 'Tomorrow 11:30', list_id: 2, due_date: '2027-01-01', due_time: '11:30' }),
+    makeTodo({ id: 12, title: 'Tomorrow 08:30 low', list_id: 1, due_date: '2027-01-01', due_time: '08:30' }),
+    makeTodo({ id: 13, title: 'Tomorrow 08:30 high', list_id: 2, due_date: '2027-01-01', due_time: '08:30' }),
+    makeTodo({ id: 14, title: 'Later date open', list_id: 1, due_date: '2027-01-03' }),
+    makeTodo({ id: 15, title: 'Future done', list_id: 1, status: 'done', due_date: '2027-01-03' }),
+    makeTodo({ id: 16, title: 'Trashed today', list_id: 1, due_date: todayIso, deleted_at: '2026-12-31T10:00:00Z' }),
+    makeTodo({ id: 17, title: 'Trashed future', list_id: 2, due_date: '2027-01-01', deleted_at: '2026-12-31T10:05:00Z' }),
+    makeTodo({ id: 18, title: 'Trashed done', list_id: 1, status: 'done', deleted_at: '2026-12-31T10:10:00Z' }),
+  ]
+
+  it('splits today tasks into sorted open and completed lists while ignoring non-today and trash', () => {
+    const result = selectTodayTasks(todos, todayIso)
+    assert.deepEqual(
+      result.open.map((task) => task.id),
+      [5, 4, 6, 3],
+    )
+    assert.deepEqual(
+      result.completed.map((task) => task.id),
+      [9, 7, 8],
+    )
+  })
+
+  it('groups only future open non-deleted tasks and places timeless tasks last', () => {
+    const groups = selectUpcomingGroups(todos, todayIso)
+    assert.equal(groups.length, 2)
+    assert.equal(groups[0].date, '2027-01-01')
+    assert.equal(groups[0].label, 'Tomorrow · Jan 1, 2027')
+    assert.deepEqual(
+      groups[0].tasks.map((task) => task.id),
+      [13, 12, 11, 10],
+    )
+    assert.equal(groups[1].date, '2027-01-03')
+    assert.equal(groups[1].label, 'Sunday, January 3, 2027')
+    assert.deepEqual(
+      groups[1].tasks.map((task) => task.id),
+      [14],
+    )
+  })
+
+  it('computes accurate sidebar counts across all filters and lists', () => {
+    const counts = computeSidebarCounts(todos, SAMPLE_LISTS, todayIso)
+    assert.deepEqual(counts, {
+      all: 11,
+      today: 4,
+      upcoming: 5,
+      completed: 4,
+      trash: 3,
+      byList: { 1: 7, 2: 4, 3: 0 },
+    })
+  })
+
+  it('filters flat task views and validates list view ids', () => {
+    assert.equal(getListViewId('list:1'), 1)
+    assert.equal(getListViewId('list:42'), 42)
+    assert.equal(getListViewId('list:0'), null)
+    assert.equal(getListViewId('list:-1'), null)
+    assert.equal(getListViewId('list:1.5'), null)
+    assert.equal(getListViewId('list:01'), null)
+    assert.equal(getListViewId('all'), null)
+
+    assert.deepEqual(
+      selectFlatTasks(todos, 'all', todayIso).map((task) => task.id),
+      [1, 2, 3, 4, 5, 6, 10, 11, 12, 13, 14],
+    )
+    assert.deepEqual(
+      selectFlatTasks(todos, 'list:1', todayIso).map((task) => task.id),
+      [1, 2, 3, 5, 10, 12, 14],
+    )
+    assert.deepEqual(
+      selectFlatTasks(todos, 'list:2', todayIso).map((task) => task.id),
+      [4, 6, 11, 13],
+    )
+    assert.deepEqual(
+      selectFlatTasks(todos, 'list:3', todayIso).map((task) => task.id),
+      [],
+    )
+    assert.deepEqual(
+      selectFlatTasks(todos, 'completed', todayIso).map((task) => task.id),
+      [7, 8, 9, 15],
+    )
+    assert.deepEqual(
+      selectFlatTasks(todos, 'trash', todayIso).map((task) => task.id),
+      [16, 17, 18],
+    )
+    assert.deepEqual(
+      selectFlatTasks(todos, 'today', todayIso).map((task) => task.id),
+      [3, 4, 5, 6],
+    )
+    assert.deepEqual(
+      selectFlatTasks(todos, 'upcoming', todayIso).map((task) => task.id),
+      [10, 11, 12, 13, 14],
+    )
+  })
+
+  it('identifies overdue tasks and checks view membership', () => {
+    assert.equal(isOverdue(todos[1], todayIso), true)
+    assert.equal(isOverdue(todos[0], todayIso), false)
+    assert.equal(isOverdue(todos[2], todayIso), false)
+    assert.equal(isOverdue(todos[14], todayIso), false)
+    assert.equal(
+      isOverdue(makeTodo({ id: 99, status: 'done', due_date: '2026-12-01' }), todayIso),
+      false,
+    )
+    assert.equal(
+      isOverdue(
+        makeTodo({ id: 100, due_date: '2026-12-01', deleted_at: '2026-12-30T10:00:00Z' }),
+        todayIso,
+      ),
+      false,
+    )
+
+    assert.equal(viewIncludesTask(todos[1], 'all', todayIso), true)
+    assert.equal(viewIncludesTask(todos[1], 'upcoming', todayIso), false)
+    assert.equal(viewIncludesTask(todos[6], 'today', todayIso), true)
+    assert.equal(viewIncludesTask(todos[6], 'completed', todayIso), true)
+    assert.equal(viewIncludesTask(todos[6], 'all', todayIso), false)
+    assert.equal(viewIncludesTask(todos[15], 'today', todayIso), false)
+    assert.equal(viewIncludesTask(todos[15], 'trash', todayIso), true)
+    assert.equal(viewIncludesTask(todos[10], 'upcoming', todayIso), true)
+    assert.equal(viewIncludesTask(todos[10], 'list:2', todayIso), true)
+    assert.equal(viewIncludesTask(todos[10], 'list:1', todayIso), false)
+    assert.equal(viewIncludesTask(todos[14], 'upcoming', todayIso), false)
+  })
+})
