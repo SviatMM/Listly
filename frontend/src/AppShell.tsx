@@ -16,7 +16,7 @@ import { TaskIsland } from './TaskIsland'
 import { TaskRow } from './TaskRow'
 import { timeError } from './timeInput'
 import { TaskNavigation, TopBar } from './TaskNavigation'
-import { getListIcon, Icon, type IconName } from './icons'
+import { Icon, type IconName } from './icons'
 import { CreateTaskDialog, DeleteConfirmDialog, type TaskDraft } from './TaskDialogs'
 import {
   computeSidebarCounts,
@@ -24,9 +24,7 @@ import {
   formatHeaderDate,
   getListViewId,
   getLocalIsoDate,
-  selectFlatTasks,
-  selectTodayTasks,
-  selectUpcomingGroups,
+  selectTaskStream,
   viewIncludesTask,
   type NavView,
 } from './taskViews'
@@ -58,17 +56,14 @@ function makeEmptyDraft(listId: number, dueDate: string): TaskDraft {
 function EmptyState({
   icon,
   title,
-  description,
 }: {
-  icon?: IconName
+  icon: IconName
   title: string
-  description?: string
 }) {
   return (
     <div className="empty-state">
-      {icon && <div className="empty-icon"><Icon name={icon} size={22} /></div>}
+      <div className="empty-icon"><Icon name={icon} size={22} /></div>
       <h2>{title}</h2>
-      {description && <p>{description}</p>}
     </div>
   )
 }
@@ -254,7 +249,7 @@ export function AppShell() {
       setFormError('Draft restored. Check the list for this task before retrying.')
     } else {
       setFormError('')
-      setDraft(makeEmptyDraft(getDefaultListId(currentLists), view === 'today' ? todayIso : ''))
+      setDraft(makeEmptyDraft(getDefaultListId(currentLists), ''))
     }
     formDialog.current.returnValue = ''
     formDialog.current.showModal()
@@ -335,7 +330,7 @@ export function AppShell() {
           deleted_at: null,
           version: 1,
         }
-        if (!viewIncludesTask(createdTask, view, todayIso)) {
+        if (!viewIncludesTask(createdTask, view)) {
           setView(`list:${result.list_id}`)
         }
         setRecent(result.id)
@@ -367,7 +362,7 @@ export function AppShell() {
   async function showCompletion(id: number, listId: number, unchanged: boolean) {
     if (!await refresh({ id, listId, state: 'done' })) return
     setRecent(id)
-    if (view === 'today') setTodayCompletedOpen(true)
+    setTodayCompletedOpen(true)
     setNotice(unchanged ? 'Task was already completed.' : 'Task completed.')
     setNoticeAction({ label: 'View in Completed', targetView: 'completed', highlightId: id })
   }
@@ -511,7 +506,7 @@ export function AppShell() {
 
   const lists = data?.lists ?? []
   const todos = data?.todos ?? []
-  const counts = computeSidebarCounts(todos, lists, todayIso)
+  const counts = computeSidebarCounts(todos, lists)
   const inboxList = findInboxList(lists)
   const defaultTasksView: NavView = inboxList ? `list:${inboxList.id}` : 'all'
   const activeListId = getListViewId(view)
@@ -521,32 +516,14 @@ export function AppShell() {
   const inTrash = view === 'trash'
   const pendingDeleteTask = pendingDelete ? todos.find(task => task.id === pendingDelete.id) : undefined
 
-  const heading =
-    view === 'all'
-      ? 'All tasks'
-      : view === 'today'
-        ? 'Today'
-        : view === 'upcoming'
-          ? 'Upcoming'
-          : view === 'completed'
-            ? 'Completed'
-            : view === 'trash'
-              ? 'Trash'
-              : activeList?.name ?? 'Tasks'
-
-  const subtitle =
-    view === 'upcoming'
-      ? `${counts.upcoming} ${counts.upcoming === 1 ? 'open task' : 'open tasks'}`
-      : view === 'completed'
-        ? `${counts.completed} ${counts.completed === 1 ? 'task' : 'tasks'}`
-        : view === 'trash'
-          ? `${counts.trash} ${counts.trash === 1 ? 'task' : 'tasks'} in Trash (read-only)`
-          : formatHeaderDate(todayIso)
-
-  const todayData = view === 'today' ? selectTodayTasks(todos, todayIso) : null
-  const upcomingGroups = view === 'upcoming' ? selectUpcomingGroups(todos, todayIso) : null
-  const flatTasks =
-    view !== 'today' && view !== 'upcoming' ? selectFlatTasks(todos, view, todayIso) : null
+  const archive = inTrash || view === 'completed'
+  const heading = inTrash ? 'Trash' : view === 'completed' ? 'Completed' : activeList?.name ?? 'My List'
+  const count = inTrash ? counts.trash : counts.completed
+  const subtitle = archive
+    ? `${count} ${count === 1 ? 'task' : 'tasks'}${inTrash ? ' in Trash (read-only)' : ''}`
+    : formatHeaderDate(todayIso)
+  const stream = archive ? null : selectTaskStream(todos, view, todayIso)
+  const flatTasks = archive ? todos.filter(task => viewIncludesTask(task, view)) : null
 
   function taskRows(tasks: Todo[]) {
     return tasks.map(task => (
@@ -657,80 +634,53 @@ export function AppShell() {
               </div>
             )}
 
-            {data && todayData && (
+            {data && stream && (
               <>
-                {todayData.open.length === 0 && todayData.completed.length === 0 ? (
-                  <EmptyState title="Nothing scheduled for today" />
-                ) : (
-                  <>
-                    <section className="task-section" aria-label="Open tasks for today">
-                      <div className="columns">
-                        <div className="columns-title">
-                          <span>Open</span>
-                          <span className="section-count">{todayData.open.length}</span>
-                        </div>
-                        <span className="columns-col">List</span>
-                        <span className="columns-col">Due time</span>
-                        <span aria-hidden="true" />
-                      </div>
-                      {todayData.open.length > 0 && (
-                        <ul className="task-list">
-                          {taskRows(todayData.open)}
-                        </ul>
-                      )}
-                    </section>
+                <section className="task-section dated" aria-label="Today">
+                  <div className="columns">
+                    <h2 className="columns-title">Today <span className="section-count">{stream.today.length}</span></h2>
+                    <span className="columns-col">List</span>
+                    <span className="columns-col">Due time</span>
+                  </div>
+                  {stream.today.length
+                    ? <ul className="task-list">{taskRows(stream.today)}</ul>
+                    : <p className="workspace-subtitle">
+                        {stream.completedToday.length ? 'No open tasks for today' : 'Nothing scheduled for today'}
+                      </p>}
+                </section>
 
-                    {todayData.completed.length > 0 && (
-                      <section className="task-section" aria-label="Completed tasks for today">
-                        <div className="columns">
-                          <div className="columns-title">
-                            <button
-                              type="button"
-                              className="section-toggle"
-                              aria-expanded={todayCompletedOpen}
-                              aria-controls="today-completed-list"
-                              onClick={() => setTodayCompletedOpen(prev => !prev)}
-                            >
-                              <Icon
-                                name={todayCompletedOpen ? 'chevronDown' : 'chevronRight'}
-                                size={15}
-                              />
-                              <span>Completed</span>
-                              <span className="section-count">{todayData.completed.length}</span>
-                            </button>
-                          </div>
-                        </div>
-                        <ul
-                          id="today-completed-list"
-                          className="task-list"
-                          hidden={!todayCompletedOpen}
-                        >
-                          {taskRows(todayData.completed)}
-                        </ul>
-                      </section>
-                    )}
-                  </>
+                {stream.upcoming.map(group => (
+                  <section key={group.date} className="task-section dated future" aria-label={group.label}>
+                    <h2 className="group-header">{group.label}</h2>
+                    <ul className="task-list">{taskRows(group.tasks)}</ul>
+                  </section>
+                ))}
+
+                {stream.overdue.length > 0 && (
+                  <section className="task-section" aria-label="Overdue">
+                    <h2 className="group-header">Overdue</h2>
+                    <ul className="task-list">{taskRows(stream.overdue)}</ul>
+                  </section>
                 )}
-              </>
-            )}
-
-            {data && upcomingGroups && (
-              <>
-                {upcomingGroups.length > 0 ? (
-                  upcomingGroups.map(group => (
-                    <section key={group.date} className="task-section" aria-label={group.label}>
-                      <h2 className="upcoming-group-header">{group.label}</h2>
-                      <ul className="task-list">
-                        {taskRows(group.tasks)}
-                      </ul>
-                    </section>
-                  ))
-                ) : (
-                  <EmptyState
-                    icon="upcoming"
-                    title="No upcoming tasks"
-                    description="Open tasks scheduled for future dates appear here."
-                  />
+                {stream.undated.length > 0 && (
+                  <section className="task-section" aria-label="No due date">
+                    <h2 className="group-header">No due date</h2>
+                    <ul className="task-list">{taskRows(stream.undated)}</ul>
+                  </section>
+                )}
+                {stream.completedToday.length > 0 && (
+                  <section className="task-section dated" aria-label="Completed tasks for today">
+                    <button type="button" className="section-toggle group-header"
+                      aria-expanded={todayCompletedOpen} aria-controls="today-completed-list"
+                      onClick={() => setTodayCompletedOpen(prev => !prev)}>
+                      <Icon name={todayCompletedOpen ? 'chevronDown' : 'chevronRight'} size={15} />
+                      Completed today
+                      <span className="section-count">{stream.completedToday.length}</span>
+                    </button>
+                    <ul id="today-completed-list" className="task-list" hidden={!todayCompletedOpen}>
+                      {taskRows(stream.completedToday)}
+                    </ul>
+                  </section>
                 )}
               </>
             )}
@@ -752,29 +702,8 @@ export function AppShell() {
                   </ul>
                 ) : (
                   <EmptyState
-                    icon={
-                      view === 'trash'
-                        ? 'trash'
-                        : view === 'completed'
-                          ? 'checkCircle'
-                          : activeList
-                            ? getListIcon(activeList.name)
-                            : 'all'
-                    }
-                    title={
-                      view === 'trash'
-                        ? 'Trash is empty'
-                        : view === 'completed'
-                          ? 'No completed tasks'
-                          : activeList
-                            ? `${activeList.name} is empty`
-                            : 'No open tasks'
-                    }
-                    description={
-                      !inTrash && view !== 'completed'
-                        ? 'Choose Add task to create your first task.'
-                        : undefined
-                    }
+                    icon={inTrash ? 'trash' : 'checkCircle'}
+                    title={inTrash ? 'Trash is empty' : 'No completed tasks'}
                   />
                 )}
               </section>

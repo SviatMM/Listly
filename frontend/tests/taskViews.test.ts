@@ -13,8 +13,7 @@ import {
   getLocalIsoDate,
   isOverdue,
   parseIsoDateParts,
-  selectFlatTasks,
-  selectTodayTasks,
+  selectTaskStream,
   selectUpcomingGroups,
   viewIncludesTask,
 } from '../src/taskViews.ts'
@@ -117,13 +116,13 @@ describe('task selectors and counts', () => {
   ]
 
   it('splits today tasks into sorted open and completed lists while ignoring non-today and trash', () => {
-    const result = selectTodayTasks(todos, todayIso)
+    const result = selectTaskStream(todos, 'all', todayIso)
     assert.deepEqual(
-      result.open.map((task) => task.id),
+      result.today.map((task) => task.id),
       [5, 4, 6, 3],
     )
     assert.deepEqual(
-      result.completed.map((task) => task.id),
+      result.completedToday.map((task) => task.id),
       [9, 7, 8],
     )
   })
@@ -146,11 +145,9 @@ describe('task selectors and counts', () => {
   })
 
   it('computes accurate sidebar counts across all filters and lists', () => {
-    const counts = computeSidebarCounts(todos, SAMPLE_LISTS, todayIso)
+    const counts = computeSidebarCounts(todos, SAMPLE_LISTS)
     assert.deepEqual(counts, {
       all: 11,
-      today: 4,
-      upcoming: 5,
       completed: 4,
       trash: 3,
       byList: { 1: 7, 2: 4, 3: 0 },
@@ -167,37 +164,52 @@ describe('task selectors and counts', () => {
     assert.equal(getListViewId('all'), null)
 
     assert.deepEqual(
-      selectFlatTasks(todos, 'all', todayIso).map((task) => task.id),
+      todos.filter(task => viewIncludesTask(task, 'all')).map((task) => task.id),
       [1, 2, 3, 4, 5, 6, 10, 11, 12, 13, 14],
     )
     assert.deepEqual(
-      selectFlatTasks(todos, 'list:1', todayIso).map((task) => task.id),
+      todos.filter(task => viewIncludesTask(task, 'list:1')).map((task) => task.id),
       [1, 2, 3, 5, 10, 12, 14],
     )
     assert.deepEqual(
-      selectFlatTasks(todos, 'list:2', todayIso).map((task) => task.id),
+      todos.filter(task => viewIncludesTask(task, 'list:2')).map((task) => task.id),
       [4, 6, 11, 13],
     )
     assert.deepEqual(
-      selectFlatTasks(todos, 'list:3', todayIso).map((task) => task.id),
+      todos.filter(task => viewIncludesTask(task, 'list:3')).map((task) => task.id),
       [],
     )
     assert.deepEqual(
-      selectFlatTasks(todos, 'completed', todayIso).map((task) => task.id),
+      todos.filter(task => viewIncludesTask(task, 'completed')).map((task) => task.id),
       [7, 8, 9, 15],
     )
     assert.deepEqual(
-      selectFlatTasks(todos, 'trash', todayIso).map((task) => task.id),
+      todos.filter(task => viewIncludesTask(task, 'trash')).map((task) => task.id),
       [16, 17, 18],
     )
-    assert.deepEqual(
-      selectFlatTasks(todos, 'today', todayIso).map((task) => task.id),
-      [3, 4, 5, 6],
-    )
-    assert.deepEqual(
-      selectFlatTasks(todos, 'upcoming', todayIso).map((task) => task.id),
-      [10, 11, 12, 13, 14],
-    )
+  })
+
+  it('partitions each list without losing or duplicating open tasks across a year boundary', () => {
+    const stream = selectTaskStream(todos, 'list:1', todayIso)
+    const ids = (items: Todo[]) => items.map(task => task.id)
+    assert.deepEqual(ids(stream.today), [5, 3])
+    assert.deepEqual(stream.upcoming.map(group => [group.date, ids(group.tasks)]), [
+      ['2027-01-01', [12, 10]], ['2027-01-03', [14]],
+    ])
+    assert.deepEqual(ids(stream.overdue), [2])
+    assert.deepEqual(ids(stream.undated), [1])
+    assert.deepEqual(ids(stream.completedToday), [7, 8])
+    const nextDay = selectTaskStream(todos, 'list:1', '2027-01-01')
+    assert.deepEqual(ids(nextDay.today), [12, 10])
+    assert.deepEqual(ids(nextDay.overdue), [2, 5, 3])
+    assert.deepEqual(ids(nextDay.completedToday), [])
+  })
+
+  it('retains future and undated tasks even with an empty Today', () => {
+    const stream = selectTaskStream([todos[0], todos[9]], 'all', todayIso)
+    assert.deepEqual(stream.today, [])
+    assert.deepEqual(stream.upcoming[0].tasks, [todos[9]])
+    assert.deepEqual(stream.undated, [todos[0]])
   })
 
   it('identifies overdue tasks and checks view membership', () => {
@@ -217,17 +229,12 @@ describe('task selectors and counts', () => {
       false,
     )
 
-    assert.equal(viewIncludesTask(todos[1], 'all', todayIso), true)
-    assert.equal(viewIncludesTask(todos[1], 'upcoming', todayIso), false)
-    assert.equal(viewIncludesTask(todos[6], 'today', todayIso), true)
-    assert.equal(viewIncludesTask(todos[6], 'completed', todayIso), true)
-    assert.equal(viewIncludesTask(todos[6], 'all', todayIso), false)
-    assert.equal(viewIncludesTask(todos[15], 'today', todayIso), false)
-    assert.equal(viewIncludesTask(todos[15], 'trash', todayIso), true)
-    assert.equal(viewIncludesTask(todos[10], 'upcoming', todayIso), true)
-    assert.equal(viewIncludesTask(todos[10], 'list:2', todayIso), true)
-    assert.equal(viewIncludesTask(todos[10], 'list:1', todayIso), false)
-    assert.equal(viewIncludesTask(todos[14], 'upcoming', todayIso), false)
+    assert.equal(viewIncludesTask(todos[1], 'all'), true)
+    assert.equal(viewIncludesTask(todos[6], 'completed'), true)
+    assert.equal(viewIncludesTask(todos[6], 'all'), false)
+    assert.equal(viewIncludesTask(todos[15], 'trash'), true)
+    assert.equal(viewIncludesTask(todos[10], 'list:2'), true)
+    assert.equal(viewIncludesTask(todos[10], 'list:1'), false)
   })
 })
 

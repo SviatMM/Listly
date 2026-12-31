@@ -71,8 +71,6 @@ export function TaskNavigation({ lists, counts, busy, view, selectView, defaultV
           </button>
           <Inactive icon="plus" label="Add list" />
         </div>
-        {item('today', 'today', 'Today', counts.today)}
-        {item('upcoming', 'upcoming', 'Upcoming', counts.upcoming)}
         {lists.length > 0 && <div className="sidebar-section-label">My lists</div>}
         {lists.map(list => item(`list:${list.id}`, getListIcon(list.name), list.name, counts.byList[list.id] ?? 0))}
         <div className="sidebar-bottom">

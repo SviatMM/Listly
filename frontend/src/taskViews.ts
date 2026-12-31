@@ -1,6 +1,6 @@
 import type { TaskList, Todo } from './api'
 
-export type NavView = 'all' | 'today' | 'upcoming' | 'completed' | 'trash' | `list:${number}`
+export type NavView = 'all' | 'completed' | 'trash' | `list:${number}`
 
 export type UpcomingGroup = {
   date: string
@@ -10,8 +10,6 @@ export type UpcomingGroup = {
 
 export type SidebarCounts = {
   all: number
-  today: number
-  upcoming: number
   completed: number
   trash: number
   byList: Record<number, number>
@@ -211,7 +209,6 @@ export function getListViewId(view: NavView): number | null {
 export function computeSidebarCounts(
   todos: Todo[],
   lists: TaskList[],
-  todayIso: string,
 ): SidebarCounts {
   const byList: Record<number, number> = {}
   for (const list of lists) {
@@ -219,8 +216,6 @@ export function computeSidebarCounts(
   }
 
   let all = 0
-  let today = 0
-  let upcoming = 0
   let completed = 0
   let trash = 0
 
@@ -235,63 +230,27 @@ export function computeSidebarCounts(
     }
 
     all += 1
-    if (task.due_date === todayIso) {
-      today += 1
-    } else if (task.due_date !== null && task.due_date > todayIso) {
-      upcoming += 1
-    }
-
     if (Object.hasOwn(byList, task.list_id)) {
       byList[task.list_id] += 1
     }
   }
 
-  return { all, today, upcoming, completed, trash, byList }
+  return { all, completed, trash, byList }
 }
 
-export function selectFlatTasks(todos: Todo[], view: NavView, todayIso: string): Todo[] {
-  if (view === 'all') {
-    return todos.filter(isActiveOpen)
-  }
-  if (view === 'today') {
-    return todos.filter((task) => isActiveOpen(task) && task.due_date === todayIso)
-  }
-  if (view === 'upcoming') {
-    return todos.filter(
-      (task) => isActiveOpen(task) && task.due_date !== null && task.due_date > todayIso,
-    )
-  }
-  if (view === 'completed') {
-    return todos.filter((task) => task.deleted_at === null && task.status === 'done')
-  }
-  if (view === 'trash') {
-    return todos.filter((task) => task.deleted_at !== null)
-  }
-
+export function selectTaskStream(todos: Todo[], view: NavView, todayIso: string) {
+  const scoped = todos.filter(task => viewIncludesTask(task, view))
+  const today = scoped.filter(task => task.due_date === todayIso).sort(compareByTimeThenNewest)
+  const upcoming = selectUpcomingGroups(scoped, todayIso)
+  const overdue = scoped.filter(task => isOverdue(task, todayIso)).sort((a, b) =>
+    a.due_date!.localeCompare(b.due_date!) || compareByTimeThenNewest(a, b))
+  const undated = scoped.filter(task => !task.due_date)
   const listId = getListViewId(view)
-  if (listId === null) return []
-  return todos.filter((task) => isActiveOpen(task) && task.list_id === listId)
-}
-
-export function selectTodayTasks(
-  todos: Todo[],
-  todayIso: string,
-): { open: Todo[]; completed: Todo[] } {
-  const open: Todo[] = []
-  const completed: Todo[] = []
-
-  for (const task of todos) {
-    if (task.deleted_at !== null || task.due_date !== todayIso) continue
-    if (task.status === 'open') {
-      open.push(task)
-    } else {
-      completed.push(task)
-    }
-  }
-
-  open.sort(compareByTimeThenNewest)
-  completed.sort(compareByTimeThenNewest)
-  return { open, completed }
+  const completedToday = todos.filter(task =>
+    task.status === 'done' && !task.deleted_at && task.due_date === todayIso &&
+    (view === 'all' || task.list_id === listId)
+  ).sort(compareByTimeThenNewest)
+  return { today, upcoming, overdue, undated, completedToday }
 }
 
 export function selectUpcomingGroups(todos: Todo[], todayIso: string): UpcomingGroup[] {
@@ -321,7 +280,7 @@ export function selectUpcomingGroups(todos: Todo[], todayIso: string): UpcomingG
   })
 }
 
-export function viewIncludesTask(task: Todo, view: NavView, todayIso: string): boolean {
+export function viewIncludesTask(task: Todo, view: NavView): boolean {
   if (view === 'trash') {
     return task.deleted_at !== null
   }
@@ -331,14 +290,8 @@ export function viewIncludesTask(task: Todo, view: NavView, todayIso: string): b
   if (view === 'completed') {
     return task.status === 'done'
   }
-  if (view === 'today') {
-    return task.due_date === todayIso
-  }
   if (view === 'all') {
     return task.status === 'open'
-  }
-  if (view === 'upcoming') {
-    return task.status === 'open' && task.due_date !== null && task.due_date > todayIso
   }
 
   const listId = getListViewId(view)

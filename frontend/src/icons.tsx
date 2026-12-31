@@ -7,8 +7,6 @@ export type IconName =
   | 'calendar'
   | 'settings'
   | 'all'
-  | 'today'
-  | 'upcoming'
   | 'inbox'
   | 'folder'
   | 'checkCircle'
@@ -53,15 +51,6 @@ function renderIcon(name: IconName) {
       return (
         <path d="M12 4L4 8.2 12 12.4l8-4.2L12 4zM4 12.2L12 16.4l8-4.2M4 16.2L12 20.4l8-4.2" />
       )
-    case 'today':
-      return (
-        <>
-          <rect x="2" y="7" width="10" height="10" rx="2.5" />
-          <path d="M15.5 12H22" />
-        </>
-      )
-    case 'upcoming':
-      return <><circle cx="12" cy="12" r="9" /><path d="M12 6v6l4 3" /></>
     case 'inbox':
       return (
         <>

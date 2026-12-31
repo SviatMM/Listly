@@ -315,11 +315,11 @@ h1 { width: fit-content; max-width: 100%; border-radius: 6px; font-size: 34px; l
   align-items: center;
   border-bottom: 1px solid var(--line);
 }
-:is([data-view="today"], [data-view="upcoming"]) :is(.columns, .task-row) {
+.dated :is(.columns, .task-row) {
   grid-template-columns: minmax(0, 1fr) 140px 106px 24px;
 }
 .columns { min-height: 49px; }
-.columns-title, .section-toggle, .upcoming-group-header { font-size: 15px; font-weight: 600; gap: 10px; }
+.columns-title, .section-toggle, .group-header { font-size: 15px; font-weight: 600; gap: 10px; }
 .columns-col, .section-count { font-size: 13px; color: var(--ink-3); font-weight: 400; }
 .task-list { list-style: none; padding: 0; }
 .task-row { position: relative; min-height: 59px; padding: 6px 0; }
@@ -339,10 +339,8 @@ h1 { width: fit-content; max-width: 100%; border-radius: 6px; font-size: 34px; l
 .task-cell svg { color: var(--ink-3); }
 .task-cell-due { flex-wrap: wrap; gap: 4px 8px; }
 .is-overdue { color: var(--overdue-ink); }
-[data-view="upcoming"] .task-section { margin-top: 22px; }
-[data-view="upcoming"] .task-section:first-of-type { margin-top: 30px; }
-.upcoming-group-header { height: 28px; border-bottom: 1px solid var(--line); }
-[data-view="upcoming"] .task-row { min-height: 42px; padding: 2px 0; }
+.group-header { height: 28px; border-bottom: 1px solid var(--line); }
+.future .task-row { min-height: 42px; padding: 2px 0; }
 .row-actions > button:first-child {
   width: 24px;
   height: 24px;

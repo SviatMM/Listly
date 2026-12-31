@@ -71,7 +71,7 @@ export function TaskRow({
         <span className="task-cell-list-name">{listName}</span>
       </span>
 
-      {view === 'upcoming' ? (
+      {view !== 'completed' && !inTrash && task.due_date && !overdue ? (
         dueTimeLabel ? (
           <span className="task-cell task-cell-due">
             <Icon name="clock" size={14} />
@@ -84,9 +84,7 @@ export function TaskRow({
         <span className={`task-cell task-cell-due${overdue ? ' is-overdue' : ''}`}>
           <Icon name={task.due_time ? 'clock' : 'calendar'} size={14} />
           <span>
-            {view === 'today' && dueTimeLabel
-              ? dueTimeLabel
-              : `${formatShortDate(task.due_date, todayIso)}${dueTimeLabel ? ` · ${dueTimeLabel}` : ''}`}
+            {formatShortDate(task.due_date, todayIso)}{dueTimeLabel && ' · ' + dueTimeLabel}
           </span>
           {overdue && <span className="overdue-tag">Overdue</span>}
         </span>
