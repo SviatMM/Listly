@@ -35,10 +35,18 @@ function isTaskList(value: unknown): value is TaskList {
     typeof value.name === 'string' && value.name.trim().length > 0
 }
 
+function isCalendarDate(value: unknown): value is string {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value) || value.startsWith('0000-')) {
+    return false
+  }
+  // JS can normalize February 31 into March. Compare the UTC date with the original.
+  const date = new Date(value + 'T00:00:00Z')
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value
+}
+
 function isTodo(value: unknown): value is Todo {
   if (!isRecord(value)) return false
-  const validDueDate = value.due_date === null ||
-    (typeof value.due_date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value.due_date))
+  const validDueDate = value.due_date === null || isCalendarDate(value.due_date)
   const validDueTime = value.due_time === null ||
     (value.due_date !== null && typeof value.due_time === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(value.due_time))
   const validDeletedAt = value.deleted_at === null ||
