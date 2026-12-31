@@ -12,10 +12,31 @@ export type Todo = Fields & {
   deleted_at: string | null
   version: number
 }
+export type ActionMode = 'mock' | 'live'
+export type SpeechLanguage = 'auto' | 'uk' | 'en'
 export type Snapshot = {
-  mode: 'mock' | 'live'
+  mode: ActionMode
   lists: TaskList[]
   todos: Todo[]
+}
+export type ServerSettings = {
+  action_mode: ActionMode
+  has_model_api_key: boolean
+  has_stt_api_key: boolean
+  model_name: string | null
+  stt_model: string | null
+  speech_language: SpeechLanguage
+  llm_ready: boolean
+  stt_ready: boolean
+  storage: string
+}
+export type SettingsUpdate = {
+  action_mode?: ActionMode
+  api_key?: string
+  clear_api_key?: boolean
+  model_name?: string | null
+  stt_model?: string | null
+  speech_language?: SpeechLanguage
 }
 
 export const DEFAULT_TIMEOUT_MS = 15_000
@@ -317,6 +338,43 @@ function audioFilename(mime: string): string {
 }
 
 const FORBIDDEN_TRANSCRIPT_CHARS = /[\x00-\x08\x0e-\x1f\x7f\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/
+
+function isServerSettings(value: unknown): value is ServerSettings {
+  if (!isRecord(value)) return false
+  // Fail closed if any unexpected secret field is ever present in a server response.
+  if ('api_key' in value || 'model_api_key' in value || 'stt_api_key' in value) return false
+  return (value.action_mode === 'mock' || value.action_mode === 'live') &&
+    typeof value.has_model_api_key === 'boolean' &&
+    typeof value.has_stt_api_key === 'boolean' &&
+    isNullableString(value.model_name) &&
+    isNullableString(value.stt_model) &&
+    (value.speech_language === 'auto' || value.speech_language === 'uk' || value.speech_language === 'en') &&
+    typeof value.llm_ready === 'boolean' &&
+    typeof value.stt_ready === 'boolean' &&
+    isNonEmptyString(value.storage)
+}
+
+export async function readSettings(timeoutMs = DEFAULT_TIMEOUT_MS): Promise<ServerSettings> {
+  const result = await requestJson('/api/settings', { cache: 'no-store' }, timeoutMs, () => {
+    throw new Error('Could not load settings.')
+  })
+  if (!isServerSettings(result)) throw new TypeError('Unconfirmed settings response.')
+  return result
+}
+
+export async function updateSettings(
+  patch: SettingsUpdate,
+  timeoutMs = DEFAULT_TIMEOUT_MS,
+): Promise<ServerSettings> {
+  const result = await requestJson('/api/settings', {
+    method: 'PUT',
+    cache: 'no-store',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(patch),
+  }, timeoutMs)
+  if (!isServerSettings(result)) throw new TypeError('Unconfirmed settings response.')
+  return result
+}
 
 export async function transcribeAudio(
   audio: Blob,

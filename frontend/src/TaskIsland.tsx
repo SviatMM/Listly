@@ -1,4 +1,5 @@
 import type { RefObject } from 'react'
+import type { ActionMode } from './api'
 import { Icon } from './icons'
 import { formatRecordingTime, type VoiceState } from './voice'
 
@@ -9,7 +10,8 @@ export function TaskIsland({
   text,
   listName,
   busy,
-  demo,
+  mode,
+  sttReady,
   voiceState,
   recordingSeconds,
   onEdit,
@@ -24,7 +26,8 @@ export function TaskIsland({
   text: string
   listName?: string
   busy: boolean
-  demo: boolean
+  mode?: ActionMode
+  sttReady?: boolean
   voiceState: VoiceState
   recordingSeconds: number
   onEdit: (text: string) => void
@@ -35,6 +38,11 @@ export function TaskIsland({
 }) {
   const voiceActive = voiceState !== 'idle'
   const islandClass = voiceState === 'recording' ? 'command-island is-recording' : 'command-island'
+  const dictateTitle = mode === 'mock'
+    ? 'Dictate command (Demo mode: speech-to-text unavailable)'
+    : sttReady
+      ? 'Dictate a task command (sends recorded audio to OpenAI)'
+      : 'Dictate command (configure API key and STT model in Settings)'
 
   return (
     <form className={islandClass} aria-busy={busy || voiceState === 'requesting' || voiceState === 'transcribing'} onSubmit={event => {
@@ -110,7 +118,7 @@ export function TaskIsland({
               type="button"
               disabled={busy || !listName}
               aria-label="Dictate command"
-              title="Dictate a task command"
+              title={dictateTitle}
               onClick={onStartVoice}
             >
               <Icon name="mic" size={16} />
@@ -119,7 +127,8 @@ export function TaskIsland({
         </>
       )}
 
-      {demo && <span className="demo-badge">Demo</span>}
+      {mode === 'mock' && <span className="demo-badge">Demo</span>}
+      {mode === 'live' && <span className="demo-badge is-live">Live</span>}
     </form>
   )
 }

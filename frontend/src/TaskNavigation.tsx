@@ -39,13 +39,22 @@ export function TopBar({ children, collapsed, toggle }: {
   )
 }
 
-export function TaskNavigation({ lists, counts, busy, view, selectView, defaultView }: {
+export function TaskNavigation({
+  lists,
+  counts,
+  busy,
+  view,
+  selectView,
+  defaultView,
+  onOpenSettings,
+}: {
   lists: TaskList[]
   counts: ReturnType<typeof computeSidebarCounts>
   busy: boolean
   view: NavView
   selectView: (next: NavView) => void
   defaultView: NavView
+  onOpenSettings: (trigger: HTMLButtonElement) => void
 }) {
   function item(target: NavView, icon: IconName, label: string, count?: number) {
     return (
@@ -67,7 +76,16 @@ export function TaskNavigation({ lists, counts, busy, view, selectView, defaultV
           <Icon name="tasks" size={23} />
         </button>
         <Inactive icon="calendar" label="Calendar" />
-        <Inactive icon="settings" label="Settings" />
+        <button
+          type="button"
+          aria-label="Settings"
+          aria-haspopup="dialog"
+          title="Settings"
+          disabled={busy}
+          onClick={event => onOpenSettings(event.currentTarget)}
+        >
+          <Icon name="settings" size={20} />
+        </button>
       </div>
       <nav id="sidebar" aria-label="Task views">
         <div className="sidebar-title">
@@ -82,6 +100,16 @@ export function TaskNavigation({ lists, counts, busy, view, selectView, defaultV
         <div className="sidebar-bottom">
           {item('completed', 'checkCircle', 'Completed')}
           {item('trash', 'trash', 'Trash')}
+          <button
+            type="button"
+            className="nav-item mobile-settings-item"
+            aria-haspopup="dialog"
+            disabled={busy}
+            onClick={event => onOpenSettings(event.currentTarget)}
+          >
+            <Icon name="settings" />
+            <span className="nav-label">Settings</span>
+          </button>
         </div>
       </nav>
     </>

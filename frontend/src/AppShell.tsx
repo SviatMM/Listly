@@ -2,17 +2,22 @@ import { useEffect, useRef, useState, type FormEvent, type ReactEventHandler } f
 import {
   applyTaskAction,
   createTask,
+  readSettings,
   readTasks,
   resolveDelete,
   sendCommand,
   transcribeAudio,
+  updateSettings,
   type Clarification,
   type Candidate,
   type DeletePreview,
+  type ServerSettings,
+  type SettingsUpdate,
   type Snapshot,
   type TaskList,
   type Todo,
 } from './api'
+import { SettingsDialog } from './SettingsDialog'
 import { TaskIsland } from './TaskIsland'
 import { TaskRow } from './TaskRow'
 import { timeError } from './timeInput'
@@ -109,9 +114,16 @@ export function AppShell() {
   const [pendingDelete, setPendingDelete] = useState<DeletePreview>()
   const [hasUnconfirmedDraft, setHasUnconfirmedDraft] = useState(false)
   const [draft, setDraft] = useState<TaskDraft>(() => makeEmptyDraft(1, ''))
+  const [settings, setSettings] = useState<ServerSettings>()
+  const [settingsOpen, setSettingsOpen] = useState(false)
+  const [settingsLoading, setSettingsLoading] = useState(false)
+  const [settingsSaving, setSettingsSaving] = useState(false)
+  const [settingsError, setSettingsError] = useState('')
+  const [settingsNotice, setSettingsNotice] = useState('')
 
   const initializedView = useRef(false)
   const refreshGuard = useRef(createLatestRequestGuard())
+  const settingsGuard = useRef(createLatestRequestGuard())
   const voiceGuard = useRef(createLatestRequestGuard())
   const voiceActiveRef = useRef(false)
   const commandInFlightRef = useRef(false)
@@ -132,6 +144,9 @@ export function AppShell() {
   const cancelButton = useRef<HTMLButtonElement>(null)
   const formDialog = useRef<HTMLDialogElement>(null)
   const titleRef = useRef<HTMLInputElement>(null)
+  const settingsDialog = useRef<HTMLDialogElement>(null)
+  const settingsCloseButton = useRef<HTMLButtonElement>(null)
+  const settingsTrigger = useRef<HTMLButtonElement | null>(null)
 
   function getDefaultListId(lists: TaskList[]): number {
     const activeListId = getListViewId(view)
@@ -157,6 +172,7 @@ export function AppShell() {
     if (!stream) return
     for (const track of stream.getTracks()) {
       try {
+        track.onended = null
         track.stop()
       } catch {
         // Ignore browser errors when stopping already-ended tracks.
@@ -199,7 +215,8 @@ export function AppShell() {
         commandInput.current &&
         !commandInput.current.hidden &&
         !formDialog.current?.open &&
-        !confirmDialog.current?.open
+        !confirmDialog.current?.open &&
+        !settingsDialog.current?.open
       ) {
         pendingFocus.current = null
         commandInput.current.focus()
@@ -283,8 +300,30 @@ export function AppShell() {
     })
   }
 
+  async function loadServerSettings(surfaceError: boolean): Promise<void> {
+    const requestId = settingsGuard.current.start()
+    setSettingsLoading(true)
+    if (surfaceError) setSettingsError('')
+    try {
+      const next = await readSettings()
+      if (!settingsGuard.current.isLatest(requestId)) return
+      setSettings(next)
+      setSettingsError('')
+    } catch (err) {
+      if (!settingsGuard.current.isLatest(requestId)) return
+      if (surfaceError) {
+        setSettingsError(err instanceof Error && err.message ? err.message : 'Could not load settings.')
+      }
+    } finally {
+      if (settingsGuard.current.isLatest(requestId)) {
+        setSettingsLoading(false)
+      }
+    }
+  }
+
   useEffect(() => {
     void refresh()
+    void loadServerSettings(false)
     const cleanup = () => {
       voiceActiveRef.current = false
       voiceGuard.current.start()
@@ -348,7 +387,8 @@ export function AppShell() {
         event.key !== 'Escape' ||
         event.defaultPrevented ||
         formDialog.current?.open ||
-        confirmDialog.current?.open
+        confirmDialog.current?.open ||
+        settingsDialog.current?.open
       ) {
         return
       }
@@ -366,7 +406,15 @@ export function AppShell() {
   }, [pendingDelete])
 
   useEffect(() => {
-    if (saving || loading || pendingDelete || voiceState !== 'idle' || formDialog.current?.open || confirmDialog.current?.open) {
+    if (
+      saving ||
+      loading ||
+      pendingDelete ||
+      voiceState !== 'idle' ||
+      formDialog.current?.open ||
+      confirmDialog.current?.open ||
+      settingsDialog.current?.open
+    ) {
       return
     }
     const target = pendingFocus.current
@@ -392,6 +440,61 @@ export function AppShell() {
     completeTrigger.current = null
     restoreFocus(trigger, statusActionRef.current ?? headingRef.current)
   }, [pendingDelete, saving, loading, view, voiceState])
+
+  function openSettings(trigger: HTMLButtonElement) {
+    if (busy || settingsSaving || pendingDelete) return
+    if (voiceState !== 'idle') cancelVoice(true)
+    clearNotice()
+    settingsTrigger.current = trigger
+    setSettingsError('')
+    setSettingsNotice('')
+    setSettingsOpen(true)
+    settingsDialog.current?.showModal()
+    settingsCloseButton.current?.focus()
+    void loadServerSettings(true)
+  }
+
+  function closeSettings() {
+    if (settingsSaving) return
+    settingsDialog.current?.close()
+  }
+
+  const handleSettingsNativeClose: ReactEventHandler<HTMLDialogElement> = () => {
+    setSettingsOpen(false)
+    setSettingsError('')
+    setSettingsNotice('')
+    const trigger = settingsTrigger.current
+    settingsTrigger.current = null
+    restoreFocus(trigger, headingRef.current)
+  }
+
+  async function saveServerSettings(patch: SettingsUpdate): Promise<boolean> {
+    if (settingsSaving) return false
+    setSettingsSaving(true)
+    setSettingsError('')
+    setSettingsNotice('')
+    try {
+      const updated = await updateSettings(patch)
+      setSettings(updated)
+      await refresh()
+      const message = patch.clear_api_key
+        ? 'Saved API key removed from the server.'
+        : 'Settings saved on the server.'
+      setSettingsNotice(message)
+      setNotice(message)
+      setNoticeAction(null)
+      return true
+    } catch (err) {
+      setSettingsError(
+        err instanceof Error && err.message.trim()
+          ? err.message.trim()
+          : 'Could not save settings.',
+      )
+      return false
+    } finally {
+      setSettingsSaving(false)
+    }
+  }
 
   function openForm() {
     if (voiceState !== 'idle') cancelVoice(true)
@@ -648,9 +751,16 @@ export function AppShell() {
       setVoiceState('transcribing')
       setNotice('Transcribing audio…')
 
+      const speechLang = settings?.speech_language && settings.speech_language !== 'auto'
+        ? settings.speech_language
+        : undefined
+
       void (async () => {
         try {
-          const transcript = await transcribeAudio(audioBlob, { signal: abortController.signal })
+          const transcript = await transcribeAudio(audioBlob, {
+            language: speechLang,
+            signal: abortController.signal,
+          })
           if (!voiceGuard.current.isLatest(requestId)) return
           const cleaned = normalizeTranscriptForDraft(transcript)
           if (!cleaned) {
@@ -696,6 +806,20 @@ export function AppShell() {
       setError(describeMicError(err))
       focusCommandLater()
       return
+    }
+
+    for (const track of stream.getTracks()) {
+      track.onended = () => {
+        if (!voiceGuard.current.isLatest(requestId) || mediaRecorderRef.current !== recorder) return
+        stopVoiceHardware()
+        voiceActiveRef.current = false
+        voiceListIdRef.current = null
+        setVoiceState('idle')
+        setRecordingSeconds(0)
+        setNotice('')
+        setError('Microphone disconnected. Try again or type your command.')
+        focusCommandLater()
+      }
     }
 
     setVoiceState('recording')
@@ -909,7 +1033,8 @@ export function AppShell() {
         event.key !== 'Escape' ||
         event.defaultPrevented ||
         formDialog.current?.open ||
-        confirmDialog.current?.open
+        confirmDialog.current?.open ||
+        settingsDialog.current?.open
       ) {
         return
       }
@@ -923,7 +1048,7 @@ export function AppShell() {
     }}>
       <TopBar collapsed={collapsed} toggle={() => setCollapsed(!collapsed)}>
         <TaskIsland inputRef={commandInput} cancelButtonRef={cancelVoiceButton} stopButtonRef={stopVoiceButton} text={command} listName={commandList?.name}
-          busy={busy} demo={data?.mode === 'mock'}
+          busy={busy} mode={data?.mode} sttReady={settings?.stt_ready}
           voiceState={voiceState}
           recordingSeconds={recordingSeconds}
           onEdit={text => {
@@ -938,7 +1063,7 @@ export function AppShell() {
       </TopBar>
       <div className="shell-body">
         <TaskNavigation lists={lists} counts={counts} busy={busy} view={view}
-          selectView={selectView} defaultView={defaultTasksView} />
+          selectView={selectView} defaultView={defaultTasksView} onOpenSettings={openSettings} />
 
         <main className="workspace" data-view={view}>
           <div className="workspace-inner">
@@ -1116,6 +1241,20 @@ export function AppShell() {
         todayIso={todayIso}
         saving={saving}
         onResolve={accept => void finishDelete(accept)}
+      />
+
+      <SettingsDialog
+        dialogRef={settingsDialog}
+        closeButtonRef={settingsCloseButton}
+        open={settingsOpen}
+        settings={settings}
+        loading={settingsLoading}
+        saving={settingsSaving}
+        error={settingsError}
+        notice={settingsNotice}
+        onSave={saveServerSettings}
+        onClose={closeSettings}
+        onNativeClose={handleSettingsNativeClose}
       />
     </div>
   )
