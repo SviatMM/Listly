@@ -1,10 +1,13 @@
 """In-memory bounded audio upload parsing, MIME/magic-byte checks and WAV silence detection."""
+from array import array
+import asyncio
 from dataclasses import dataclass
 from email import policy
 from email.parser import BytesParser
 import math
 import re
 import struct
+import sys
 
 from fastapi import Request
 
@@ -96,10 +99,17 @@ def is_silent_pcm_wav(data: bytes) -> bool:
         sample_count = len(pcm_bytes) // 2
         if sample_count == 0:
             return True
-        samples = struct.unpack_from(f"<{sample_count}h", pcm_bytes, 0)
-        rms = math.sqrt(sum(s * s for s in samples) / sample_count) / 32768.0
+        samples = array("h")
+        samples.frombytes(pcm_bytes[: sample_count * 2])
+        if sys.byteorder != "little":
+            samples.byteswap()
+        step = max(1, sample_count // 32_000)
+        sampled = samples[::step]
+        rms = math.sqrt(sum(s * s for s in sampled) / len(sampled)) / 32768.0
         return rms < 0.002
-    rms = math.sqrt(sum((b - 128) * (b - 128) for b in pcm_bytes) / len(pcm_bytes)) / 128.0
+    step = max(1, len(pcm_bytes) // 32_000)
+    sampled_u8 = pcm_bytes[::step]
+    rms = math.sqrt(sum((b - 128) * (b - 128) for b in sampled_u8) / len(sampled_u8)) / 128.0
     return rms < 0.005
 
 
@@ -199,4 +209,4 @@ async def read_bounded_audio_request(request: Request) -> AudioUpload:
             raise ActionError(413, "payload_too_large", "Audio clip is too large (max 5 MB).")
         chunks.append(chunk)
 
-    return parse_multipart_audio(raw_ct, b"".join(chunks))
+    return await asyncio.to_thread(parse_multipart_audio, raw_ct, b"".join(chunks))

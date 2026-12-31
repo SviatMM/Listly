@@ -34,7 +34,9 @@ NATURAL_VERBS = {
 }
 POLITE_WORDS = {
     "please", "pls", "could", "can", "would", "you", "hey", "hi", "listly", "just", "kindly",
-    "будь", "ласка", "можеш", "можете", "привіт", "просто", "мені", "задачу", "завдання", "task", "todo",
+    "i", "want", "need", "to", "let's", "lets",
+    "будь", "ласка", "можеш", "можете", "привіт", "просто", "мені", "хочу", "треба", "потрібно",
+    "задачу", "завдання", "task", "todo",
 }
 EXPLICIT_ID = re.compile(r"[#№]([1-9][0-9]{0,18})")
 ANY_EXPLICIT_ID = re.compile(r"[#№]([0-9]+)")
@@ -73,11 +75,19 @@ def _word_tokens(text: str) -> list[str]:
     return tokens
 
 
-def _contains_subsequence(haystack: list[str], needle: list[str]) -> bool:
+def _subsequence_spans(haystack: list[str], needle: list[str]) -> list[tuple[int, int]]:
     if not needle or len(needle) > len(haystack):
-        return False
+        return []
     size = len(needle)
-    return any(haystack[i : i + size] == needle for i in range(len(haystack) - size + 1))
+    return [
+        (i, i + size)
+        for i in range(len(haystack) - size + 1)
+        if haystack[i : i + size] == needle
+    ]
+
+
+def _contains_subsequence(haystack: list[str], needle: list[str]) -> bool:
+    return bool(_subsequence_spans(haystack, needle))
 
 
 def _parse_explicit_id(text: str) -> int | None:
@@ -113,13 +123,16 @@ def _has_compound_action(text: str) -> bool:
     return False
 
 
-def _leading_intent(text: str) -> str | None:
-    """Detect an unambiguous leading action verb while skipping polite filler words."""
-    for token in _word_tokens(text):
+def _leading_intent(text: str) -> tuple[str | None, int]:
+    """Return (intent, verb_index) from the leading action verb after polite prefixes.
+
+    Negations ('не', "don't", 'never') and non-imperative questions fail closed as (None, -1).
+    """
+    for idx, token in enumerate(_word_tokens(text)):
         if token in POLITE_WORDS:
             continue
-        return NATURAL_VERBS.get(token)
-    return None
+        return NATURAL_VERBS.get(token), idx
+    return None, -1
 
 
 def _invoke_provider(provider: CommandProvider | ProposeFn, text: str, candidates: list[dict]) -> Any:
@@ -245,14 +258,17 @@ def _handle_mock_command(
     ))
 
 
-def _bounded_provider_candidates(cleaned_text: str, rows: list[dict]) -> list[dict]:
+def _bounded_provider_candidates(
+    cleaned_text: str, rows: list[dict], explicit_id: int | None = None
+) -> list[dict]:
     """Send only bounded minimal [{id, title}] context from the active list to the LLM."""
     text_tokens = set(_word_tokens(cleaned_text))
 
-    def sort_key(row: dict) -> tuple[int, int, int]:
+    def sort_key(row: dict) -> tuple[int, int, int, int]:
+        id_priority = 0 if (explicit_id is not None and row["id"] == explicit_id) else 1
         title_tokens = set(_word_tokens(row["title"]))
         overlap = len(text_tokens & title_tokens)
-        return (-overlap, 1 if row["status"] == "done" else 0, row["id"])
+        return (id_priority, -overlap, 1 if row["status"] == "done" else 0, row["id"])
 
     ordered = sorted(rows, key=sort_key)
     selected: list[dict] = []
@@ -286,11 +302,15 @@ def _handle_live_command(
     if not valid_id:
         return clarify
 
+    leading, verb_idx = _leading_intent(cleaned_text)
+    if leading is None:
+        return clarify
+
     if provider is None:
         raise ActionError(503, "unavailable", "Live AI command provider is not configured on the server.")
 
     # Never send the database, versions, descriptions, deadlines, other lists, or Trash.
-    minimal_candidates = _bounded_provider_candidates(cleaned_text, rows)
+    minimal_candidates = _bounded_provider_candidates(cleaned_text, rows, explicit_id=explicit_id)
     try:
         raw = _invoke_provider(provider, cleaned_text, minimal_candidates)
     except ActionError:
@@ -303,7 +323,7 @@ def _handle_live_command(
     text_tokens = _word_tokens(cleaned_text)
     if isinstance(raw, dict) and raw.get("kind") == "clarify" and set(raw) <= {"kind", "action"}:
         clarify_action = raw.get("action")
-        if clarify_action in ("complete_todo", "delete_todo"):
+        if clarify_action in ("complete_todo", "delete_todo") and clarify_action == leading:
             matches = _partial_live_matches(text_tokens, rows, clarify_action)
             if matches:
                 return {"kind": "clarify", "action": clarify_action, "candidates": _format_candidates(matches)}
@@ -314,15 +334,15 @@ def _handle_live_command(
     except ValidationError:
         raise ActionError(502, "invalid_provider_response", "Invalid command proposal.") from None
 
-    leading = _leading_intent(cleaned_text)
-    if leading is not None and proposal.action != leading:
+    if proposal.action != leading:
         return clarify
 
     if isinstance(proposal, CreateProposal):
         if explicit_id is not None or SCHEDULE.search(cleaned_text):
             return clarify
         title_tokens = _word_tokens(proposal.title)
-        if not title_tokens or not _contains_subsequence(text_tokens, title_tokens):
+        payload_tokens = text_tokens[verb_idx + 1 :]
+        if not title_tokens or not _contains_subsequence(payload_tokens, title_tokens):
             return clarify
         return actions.execute(CreateRequest(
             list_id=body.list_id,
@@ -345,15 +365,27 @@ def _handle_live_command(
             list_id=body.list_id, version=selected["version"], proposal=proposal
         ))
 
-    full_matches = [
-        row for row in rows
-        if _contains_subsequence(text_tokens, _word_tokens(row["title"]))
+    # Keep only non-subsumed title matches: 'Tea' inside 'Green Tea' yields to 'Green Tea',
+    # while disjoint targets ('Milk' and 'Green Tea', or 'Green Tea and Tea') require clarify.
+    payload_tokens = text_tokens[verb_idx + 1 :]
+    all_spans: list[tuple[dict, list[tuple[int, int]]]] = []
+    for row in rows:
+        spans = _subsequence_spans(payload_tokens, _word_tokens(row["title"]))
+        if spans:
+            all_spans.append((row, spans))
+
+    flat_spans = [span for _, spans in all_spans for span in spans]
+    best_full = [
+        row
+        for row, spans in all_spans
+        if any(
+            not any(
+                s_b <= s_a and e_a <= e_b and (e_b - s_b) > (e_a - s_a)
+                for s_b, e_b in flat_spans
+            )
+            for s_a, e_a in spans
+        )
     ]
-    if full_matches:
-        best_len = max(len(_word_tokens(row["title"])) for row in full_matches)
-        best_full = [row for row in full_matches if len(_word_tokens(row["title"])) == best_len]
-    else:
-        best_full = []
 
     if proposal.action == "complete_todo":
         open_full = [row for row in best_full if row["status"] == "open"]

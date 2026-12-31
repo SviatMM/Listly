@@ -662,3 +662,97 @@ def test_premortem_guards_candidate_cap_apostrophe_reasoning_origin_and_punctuat
         )
         assert r_sfs.status_code == 403 and stt_calls == 1
         assert "sk-test-secret-do-not-leak" not in caplog.text
+
+
+def test_audit_p1_regressions_negations_disjoint_multi_targets_redirects_and_large_wav(tmp_path):
+    calls = 0
+    next_proposal: dict = {"kind": "action", "action": "complete_todo", "title": None, "id": 1}
+
+    def llm_handler(_request: httpx2.Request) -> httpx2.Response:
+        nonlocal calls
+        calls += 1
+        return httpx2.Response(200, json=make_responses_payload(next_proposal))
+
+    app = make_live_client(tmp_path, llm_handler=llm_handler)
+    with TestClient(app) as client:
+        client.post("/api/actions", json={"list_id": 1, "proposal": {"action": "create_todo", "title": "Milk"}})
+        client.post("/api/actions", json={"list_id": 1, "proposal": {"action": "create_todo", "title": "Green tea"}})
+        client.post("/api/actions", json={"list_id": 1, "proposal": {"action": "create_todo", "title": "Tea"}})
+        before = client.get("/api/tasks").json()
+
+        # NEW-01: Negated and non-imperative phrases fail closed BEFORE calling provider (calls == 0)
+        for text in (
+            "Не додавай чай",
+            "Будь ласка, не видаляй #1",
+            "Don't complete Milk",
+            "Please don't delete #1",
+            "Never complete Tea",
+            "Did I complete Milk?",
+        ):
+            res = client.post("/api/commands", json={"list_id": 1, "text": text})
+            assert res.status_code == 200
+            assert res.json() == {"kind": "clarify", "candidates": []}
+        assert calls == 0
+
+        # NEW-02: Disjoint targets of different lengths ("Milk" + "Green tea", and "Green tea and Tea") must clarify
+        next_proposal = {"kind": "action", "action": "complete_todo", "title": None, "id": 2}
+        disjoint = client.post("/api/commands", json={"list_id": 1, "text": "Complete Milk and Green tea"})
+        assert disjoint.status_code == 200
+        body = disjoint.json()
+        assert body["kind"] == "clarify" and body["action"] == "complete_todo"
+        assert {c["id"] for c in body["candidates"]} == {1, 2}
+
+        reverse_disjoint = client.post("/api/commands", json={"list_id": 1, "text": "Complete Green tea and Tea"})
+        assert reverse_disjoint.status_code == 200
+        rev_body = reverse_disjoint.json()
+        assert rev_body["kind"] == "clarify" and {c["id"] for c in rev_body["candidates"]} == {2, 3}
+
+        # P2 #4: Model truncating create title to leading verb alone ("Add") is blocked
+        next_proposal = {"kind": "action", "action": "create_todo", "title": "Add", "id": None}
+        assert client.post("/api/commands", json={"list_id": 1, "text": "Add Bread"}).json()["kind"] == "clarify"
+
+        assert client.get("/api/tasks").json() == before
+
+        # Subsumed title ("Tea" inside "Green tea") still completes uniquely as Green tea (#2)
+        next_proposal = {"kind": "action", "action": "complete_todo", "title": None, "id": 2}
+        nested = client.post("/api/commands", json={"list_id": 1, "text": "Complete Green tea"})
+        assert nested.status_code == 200
+        assert nested.json() == {"kind": "applied", "action": "complete_todo", "list_id": 1, "id": 2}
+
+        # Negation inside task title after leading create verb still works cleanly
+        next_proposal = {"kind": "action", "action": "create_todo", "title": "Не забути молоко", "id": None}
+        neg_title = client.post("/api/commands", json={"list_id": 1, "text": "Додай Не забути молоко"})
+        assert neg_title.status_code == 200
+        assert neg_title.json()["kind"] == "applied"
+
+    # P1/R-15 redirect test: 302 must NOT follow redirect or forward Bearer auth
+    redirect_calls = 0
+
+    def redirect_handler(_request: httpx2.Request) -> httpx2.Response:
+        nonlocal redirect_calls
+        redirect_calls += 1
+        return httpx2.Response(302, headers={"Location": "https://evil.example/steal"})
+
+    with TestClient(make_live_client(tmp_path / "redir", llm_handler=redirect_handler, stt_handler=redirect_handler)) as c_r:
+        assert c_r.post("/api/commands", json={"list_id": 1, "text": "Add Tea"}).status_code == 502
+        assert c_r.post("/api/transcribe", files={"audio": ("a.wav", make_pcm_wav(), "audio/wav")}).status_code == 502
+        assert redirect_calls == 2
+
+    # NEW-03: Large (~4 MB) silent & non-silent 16-bit PCM WAV handled via array/thread without OOM/error
+    stt_calls = 0
+
+    def ok_stt(_request: httpx2.Request) -> httpx2.Response:
+        nonlocal stt_calls
+        stt_calls += 1
+        return httpx2.Response(200, json={"text": "Додай Купити воду"})
+
+    with TestClient(make_live_client(tmp_path / "wav", stt_handler=ok_stt)) as c_wav:
+        big_silent = make_pcm_wav(amplitude=0, samples=1_500_000)  # ~3 MB PCM WAV
+        r_s = c_wav.post("/api/transcribe", files={"audio": ("s.wav", big_silent, "audio/wav")})
+        assert r_s.status_code == 422 and r_s.json()["code"] == "no_speech"
+        assert stt_calls == 0
+
+        big_voiced = make_pcm_wav(amplitude=6000, samples=1_500_000)  # ~3 MB PCM WAV
+        r_v = c_wav.post("/api/transcribe", files={"audio": ("v.wav", big_voiced, "audio/wav")})
+        assert r_v.status_code == 200 and r_v.json() == {"text": "Додай Купити воду"}
+        assert stt_calls == 1
