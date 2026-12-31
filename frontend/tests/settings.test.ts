@@ -1,0 +1,147 @@
+import assert from 'node:assert/strict'
+import { afterEach, it } from 'node:test'
+import { readSettings, updateSettings, type ServerSettings } from '../src/api.ts'
+import { buildSettingsPatch, validateSettingsDraft } from '../src/settingsDraft.ts'
+
+const originalFetch = globalThis.fetch
+afterEach(() => { globalThis.fetch = originalFetch })
+
+const validSettings: ServerSettings = {
+  action_mode: 'mock',
+  has_model_api_key: false,
+  has_stt_api_key: false,
+  model_name: null,
+  stt_model: null,
+  speech_language: 'auto',
+  llm_ready: false,
+  stt_ready: false,
+  storage: 'backend/.env',
+}
+
+it('validates settings drafts and omits blank api keys when building patches', () => {
+  assert.equal(validateSettingsDraft({ apiKey: '', modelName: '', sttModel: '' }), null)
+  assert.equal(
+    validateSettingsDraft({ apiKey: 'sk-dummy-123', modelName: 'model.v1', sttModel: 'stt-1' }),
+    null,
+  )
+  assert.match(
+    validateSettingsDraft({ apiKey: 'sk-bad key', modelName: '', sttModel: '' }) ?? '',
+    /printable ASCII/i,
+  )
+  assert.match(
+    validateSettingsDraft({ apiKey: 'sk-кир', modelName: '', sttModel: '' }) ?? '',
+    /printable ASCII/i,
+  )
+  assert.match(
+    validateSettingsDraft({ apiKey: '', modelName: 'bad model!', sttModel: '' }) ?? '',
+    /Command model/i,
+  )
+  assert.match(
+    validateSettingsDraft({ apiKey: '', modelName: '', sttModel: 'bad;stt' }) ?? '',
+    /Speech-to-text model/i,
+  )
+
+  assert.deepEqual(
+    buildSettingsPatch({
+      actionMode: 'live',
+      apiKey: '   ',
+      modelName: '  gpt-model  ',
+      sttModel: '  ',
+      speechLanguage: 'uk',
+    }),
+    {
+      action_mode: 'live',
+      model_name: 'gpt-model',
+      stt_model: null,
+      speech_language: 'uk',
+    },
+  )
+
+  assert.deepEqual(
+    buildSettingsPatch({
+      actionMode: 'live',
+      apiKey: ' sk-dummy-999 ',
+      modelName: 'm1',
+      sttModel: 's1',
+      speechLanguage: 'en',
+    }),
+    {
+      action_mode: 'live',
+      api_key: 'sk-dummy-999',
+      model_name: 'm1',
+      stt_model: 's1',
+      speech_language: 'en',
+    },
+  )
+})
+
+it('reads and updates local server settings with no-store cache and rejects leaked secret fields', async () => {
+  globalThis.fetch = async (url, init) => {
+    assert.equal(url, '/api/settings')
+    assert.equal(init?.cache, 'no-store')
+    return Response.json(validSettings)
+  }
+  assert.deepEqual(await readSettings(), validSettings)
+
+  const liveSettings: ServerSettings = {
+    ...validSettings,
+    action_mode: 'live',
+    has_model_api_key: true,
+    has_stt_api_key: true,
+    model_name: 'llm-1',
+    stt_model: 'stt-1',
+    speech_language: 'uk',
+    llm_ready: true,
+    stt_ready: true,
+  }
+  globalThis.fetch = async (url, init) => {
+    assert.equal(url, '/api/settings')
+    assert.equal(init?.method, 'PUT')
+    assert.equal(init?.cache, 'no-store')
+    assert.deepEqual(JSON.parse(String(init?.body)), { action_mode: 'live', api_key: 'sk-dummy' })
+    return Response.json(liveSettings)
+  }
+  assert.deepEqual(await updateSettings({ action_mode: 'live', api_key: 'sk-dummy' }), liveSettings)
+
+  // Fail closed if any server response unexpectedly contains a raw key field
+  for (const leaked of [
+    { ...liveSettings, api_key: 'sk-leak' },
+    { ...liveSettings, model_api_key: 'sk-leak' },
+    { ...liveSettings, stt_api_key: 'sk-leak' },
+  ]) {
+    globalThis.fetch = async () => Response.json(leaked)
+    await assert.rejects(readSettings(), TypeError)
+    await assert.rejects(updateSettings({ action_mode: 'mock' }), TypeError)
+  }
+})
+
+it('enforces body-stall timeout and surfaces server errors without auto-retrying PUT /api/settings', async () => {
+  let errRequests = 0
+  globalThis.fetch = async () => {
+    errRequests += 1
+    return Response.json({ code: 'forbidden_origin', message: 'Cross-site requests are not allowed.' }, { status: 403 })
+  }
+  await assert.rejects(updateSettings({ action_mode: 'live' }), /Cross-site requests/)
+  assert.equal(errRequests, 1)
+
+  let stallRequests = 0
+  let aborted = false
+  globalThis.fetch = async (_url, init) => {
+    stallRequests += 1
+    return new Response(new ReadableStream({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode('{'))
+        init?.signal?.addEventListener('abort', () => {
+          aborted = true
+          controller.error(new DOMException('Aborted', 'AbortError'))
+        })
+      },
+    }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+  }
+  await assert.rejects(updateSettings({ action_mode: 'mock' }, 20), {
+    name: 'TypeError',
+    message: 'Request timed out.',
+  })
+  assert.equal(aborted, true)
+  assert.equal(stallRequests, 1)
+})
