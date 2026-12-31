@@ -187,7 +187,7 @@ def test_new_preview_replaces_old_and_confirmation_is_exactly_bound(client):
 def test_confirmation_stale_non_ascii_and_ttl_boundaries(tmp_path, monkeypatch):
     path = tmp_path / "tasks.sqlite3"
     now = [0.0]
-    monkeypatch.setattr("backend.main.monotonic", lambda: now[0])
+    monkeypatch.setattr("backend.actions.monotonic", lambda: now[0])
     with TestClient(create_app(path)) as api:
         task_id = create_task(api)
         stale = api.post("/api/actions", json=select("delete_todo", task_id)).json()
