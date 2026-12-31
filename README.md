@@ -1,5 +1,9 @@
 # Voice To-Do Assistant · Agiliway
 
+## [v0.3.1](https://github.com/SviatMM/voice-todo-assistant/tree/v0.3.1) · Listly · hardening перед #4
+
+Версія 0.3.1 додає брендинг Listly, межі та перевірку вводу, захист від пошкодженого Unicode, JSON-помилки API, повний таймаут HTTP-відповіді, збереження чернетки та фокусу. Незалежна перевірка: 68 backend + 60 frontend тестів, TypeScript, збірка й Chrome на окремій БД. Реальні LLM / STT залишаються в #4.
+
 ## [v0.3.0](https://github.com/SviatMM/voice-todo-assistant/tree/v0.3.0) · [#3](https://github.com/SviatMM/voice-todo-assistant/issues/3) · текстові команди в Demo
 
 Прийнята [v0.1.0](https://github.com/SviatMM/voice-todo-assistant/tree/v0.1.0) містить створення та перегляд. У прийнятій [v0.2.0](https://github.com/SviatMM/voice-todo-assistant/tree/v0.2.0) інтегровано завершення й переміщення до Trash з #2 та частину інтерфейсу #5.
