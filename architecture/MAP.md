@@ -1,6 +1,6 @@
 # Voice To-Do Assistant — архітектурна карта
 
-Погоджено дизайн і локальний стек. Нижче запропонована поведінка, файли й сигнатури. На етапі #1 працюють GET /api/tasks і POST /api/actions лише для ручного create_todo. Дані зберігаються в SQLite. Поле mode має зарезервоване значення mock, провайдери ще не підключені. Інші дії й маршрути заплановані. [Explorer](explorer.html) · [План](../PLAN.md) · [Репетиція](../DEFENSE.md).
+Погоджено дизайн і локальний стек. Нижче запропонована поведінка, файли й сигнатури. У v0.1.0 працюють GET /api/tasks і POST /api/actions для ручного create_todo. На гілці #2 додано complete_todo, delete_todo та POST /api/confirmations. Дані зберігаються в SQLite. Поле mode має зарезервоване значення mock, провайдери ще не підключені. Інші дії й маршрути заплановані. [Explorer](explorer.html) · [План](../PLAN.md) · [Репетиція](../DEFENSE.md).
 
 ## 01 · Межі системи
 
@@ -98,7 +98,7 @@ flowchart LR
  X --> D["SQL і COMMIT"]
 ```
 
-backend/actions.py оркеструє handle_command і handle_selection. backend/providers.py ізолює transcribe та propose. backend/store.py читає й записує. Немає окремих мережевих сервісів для цих функцій.
+На етапі #2 backend/main.py обробляє ручний вибір у handle_action і підтвердження у resolve_confirmation. Після появи текстових команд заплановано винести оркестрацію у backend/actions.py. backend/providers.py ізолює transcribe та propose. backend/store.py читає й записує. Немає окремих мережевих сервісів для цих функцій.
 
 ## 05 · SQLite
 
@@ -189,6 +189,8 @@ sequenceDiagram
 ```
 
 ### 7C · Завершення
+
+Ручний сценарій #2 йде від позначки в рядку до POST /api/actions. Клієнт бере list_id, id та version саме з вибраної задачі. Сервер відхиляє помилковий список чи недоступну задачу (404) та застарілу версію (409). Повтор із поточною версією виконаної задачі дає unchanged. Наступна діаграма показує майбутній шлях через модель.
 
 ```mermaid
 sequenceDiagram
