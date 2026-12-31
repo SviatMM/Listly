@@ -1,5 +1,15 @@
 # Voice To-Do Assistant · Agiliway
 
+## Гілка `feat/5-ux-and-settings` · [#5](https://github.com/SviatMM/voice-todo-assistant/issues/5) · локальні Settings і UX-поліш (кандидат до приймання)
+
+Додано локальний діалог **Settings** (іконка шестерні у лівій смузі на desktop і пункт `Settings` у нижній частині навігації на mobile `<= 820px`) та захищені локальні маршрути `GET /api/settings` і `PUT /api/settings`:
+
+- **Збереження ключа лише на сервері:** OpenAI API ключ вводиться в тимчасове поле `type="password"`, надсилається на локальний бекенд і атомарно записується в `backend/.env` з правами `0600` (або в окремий файл через `TODO_ENV_PATH` для ізольованих тестів). Ключ **ніколи не повертається клієнту**, не зберігається в `localStorage`/`sessionStorage`, не лишається в DOM після збереження/закриття та не потрапляє в логи (`Cache-Control: no-store`).
+- **Явний вибір `Demo` / `Live`, моделей і мови:** перемикання `Demo (Mock)` ↔ `Live (OpenAI)` оновлює режим у рантаймі без перезапуску FastAPI (бейдж `Demo` / `Live` біля острівця), вибір `MODEL_NAME`, `STT_MODEL` та `SPEECH_LANGUAGE` (`Auto` / `Ukrainian` / `English`) зберігається між перезапусками, а в `Live` без ключа/моделей показуються чесні статуси готовності без тихого переходу в `mock`.
+- **Захист і UX:** локальний `Origin`/`Sec-Fetch-Site` check діє на `/api/settings`, `/api/commands`, `/api/transcribe`, `/api/actions` і `/api/confirmations`; додано обробку несподіваного відключення мікрофона (`track.onended`), збереження фокусу при закритті Settings та узгоджений `Escape`-пріоритет.
+
+> **Чесні межі перевірки `#5`:** усі перевірки виконано локально на dummy-ключі, ізольованому `.env` (`TODO_ENV_PATH`) і тимчасовій SQLite. **Реальний OpenAI API, фізичний мікрофон і Safari/WebKit/VoiceOver не перевірялися** — живий прогін `V6` власник виконає самостійно після приймання `#5`.
+
 ## [v0.4.0](https://github.com/SviatMM/voice-todo-assistant/tree/v0.4.0) · [#4](https://github.com/SviatMM/voice-todo-assistant/issues/4) · голос, STT і конфігурований адаптер OpenAI (offline audit)
 
 Прийнято без реального ключа, платних викликів і фізичного мікрофона (134 backend + 65 frontend тестів = 199, TypeScript, Vite build, Chrome на одноразовій SQLite та подвійний незалежний read-only аудит `0 P0 / 0 P1`). За замовчуванням застосунок працює в режимі **Demo (`ACTION_MODE=mock`) без ключів і без зовнішніх запитів** (БД стартує порожньою, лише список `Inbox`). Живий режим вмикається лише явно через серверний `backend/.env` (див. [.env.example](.env.example)):
@@ -20,7 +30,7 @@
 
 Прийнята [v0.1.0](https://github.com/SviatMM/voice-todo-assistant/tree/v0.1.0) містить створення та перегляд. У прийнятій [v0.2.0](https://github.com/SviatMM/voice-todo-assistant/tree/v0.2.0) інтегровано завершення й переміщення до Trash з #2 та частину інтерфейсу #5.
 
-Працюють ручна форма, вибір наявного списку, дати й часу, My List, Completed і Trash. Demo позначає режим mock. Задачі зберігаються в SQLite. У v0.3.0 острівець приймає текст. Детермінований mock працює локально без ключів. У v0.4.0 додано кнопку Dictate в острівці, `POST /api/transcribe` і конфігурований адаптер live LLM/STT. Вимкнені елементи Search, More, Filter, Add list, Attach, Calendar і Settings не виконують дій.
+Працюють ручна форма, вибір наявного списку, дати й часу, My List, Completed і Trash. Demo позначає режим mock, Live — явний live-режим. Задачі зберігаються в SQLite. У v0.4.0 додано кнопку Dictate в острівці, `POST /api/transcribe` і конфігурований адаптер live LLM/STT. У `feat/5-ux-and-settings` увімкнено локальний діалог Settings для ключа (server-only), моделей, мови й перемикання Demo/Live. Вимкнені елементи Search, More, Filter, Add list, Attach і Calendar не виконують дій.
 
 ### Як читати список
 

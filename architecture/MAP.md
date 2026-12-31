@@ -54,6 +54,8 @@ flowchart LR
 | Метод і шлях | Вхід | Виклик → відповідь |
 |---|---|---|
 | GET /api/tasks | без тіла | `read_snapshot(path, mode)` → Snapshot |
+| GET /api/settings | без тіла (`Origin`/`Sec-Fetch-Site` check) | `RuntimeSettings.public_status()` → безпечні статуси (`Cache-Control: no-store`, без ключа) |
+| PUT /api/settings | `{action_mode?, api_key?, clear_api_key?, model_name?, stt_model?, speech_language?}` | `RuntimeSettings.update(...)` → атомарний `backend/.env` (`0600`) → безпечні статуси (`no-store`) |
 | POST /api/transcribe | multipart `audio` (до 5 МБ, magic bytes), опційно `language` (`uk`/`en`) | `read_bounded_audio_request` → `Transcriber.transcribe` → `{text}` |
 | POST /api/commands | `{text, list_id}` | `handle_command(body, actions, provider, mode)` → Result |
 | POST /api/actions | `{list_id, proposal, version?}` | `Actions.execute(body)` → Result |
