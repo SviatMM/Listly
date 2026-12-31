@@ -1,15 +1,28 @@
 """Server-only runtime configuration. Keys stay in backend/.env and never reach the client."""
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+import math
 import os
 from pathlib import Path
+import secrets
+from threading import Lock
 from typing import Literal, Mapping
 from urllib.parse import urlparse
 
 ActionMode = Literal["mock", "live"]
+SpeechLanguage = Literal["auto", "uk", "en"]
 
 DEFAULT_OPENAI_BASE_URL = "https://api.openai.com/v1"
 DEFAULT_MODEL_TIMEOUT_SECONDS = 12.0
 DEFAULT_STT_TIMEOUT_SECONDS = 25.0
+VALID_SPEECH_LANGUAGES = frozenset({"auto", "uk", "en"})
+MANAGED_ENV_KEYS = (
+    "ACTION_MODE",
+    "MODEL_API_KEY",
+    "STT_API_KEY",
+    "MODEL_NAME",
+    "STT_MODEL",
+    "SPEECH_LANGUAGE",
+)
 
 
 def load_env_file(path: Path) -> dict[str, str]:
@@ -21,6 +34,8 @@ def load_env_file(path: Path) -> dict[str, str]:
         line = raw_line.strip()
         if not line or line.startswith("#") or "=" not in line:
             continue
+        if line.startswith("export ") and "=" in line[7:]:
+            line = line[7:].strip()
         key, _, raw_value = line.partition("=")
         key = key.strip()
         if not key:
@@ -32,6 +47,55 @@ def load_env_file(path: Path) -> dict[str, str]:
     return values
 
 
+def write_env_file(path: Path, updates: Mapping[str, str | None]) -> None:
+    """Atomically write server-only KEY=VALUE updates to path with owner-only 0600 permissions."""
+    for key, value in updates.items():
+        if not key or any(ch in key for ch in ("\r", "\n", "\x00", "=")):
+            raise ValueError("Invalid configuration key.")
+        if value is not None and any(ch in value for ch in ("\r", "\n", "\x00")):
+            raise ValueError("Invalid configuration value.")
+
+    existing = load_env_file(path)
+    merged: dict[str, str] = dict(existing)
+    for key, value in updates.items():
+        if value is None or value == "":
+            merged.pop(key, None)
+        else:
+            merged[key] = value
+
+    ordered_keys = [k for k in MANAGED_ENV_KEYS if k in merged] + [
+        k for k in sorted(merged) if k not in MANAGED_ENV_KEYS
+    ]
+    lines = ["# Local server-only settings managed by Listly. Never commit this file."]
+    for key in ordered_keys:
+        val = merged[key]
+        needs_quotes = any(ch in val for ch in (" ", "\t", "#", '"', "'"))
+        if needs_quotes:
+            escaped = val.replace("\\", "\\\\").replace('"', '\\"')
+            lines.append(f'{key}="{escaped}"')
+        else:
+            lines.append(f"{key}={val}")
+    payload = ("\n".join(lines) + "\n").encode("utf-8")
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = path.parent / f".{path.name}.{secrets.token_hex(6)}.tmp"
+    fd = os.open(tmp_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        os.chmod(tmp_path, 0o600)
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(payload)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp_path, path)
+        os.chmod(path, 0o600)
+    except Exception:
+        try:
+            tmp_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+
+
 def _parse_timeout(raw: str | None, default: float, name: str) -> float:
     if raw is None or not raw.strip():
         return default
@@ -39,7 +103,7 @@ def _parse_timeout(raw: str | None, default: float, name: str) -> float:
         value = float(raw.strip())
     except ValueError as exc:
         raise ValueError(f"{name} must be a positive number.") from exc
-    if value <= 0 or value > 120:
+    if not math.isfinite(value) or value <= 0 or value > 120:
         raise ValueError(f"{name} must be between 0 and 120 seconds.")
     return value
 
@@ -51,6 +115,15 @@ def _clean_optional(raw: str | None) -> str | None:
     return cleaned or None
 
 
+def _parse_speech_language(raw: str | None) -> SpeechLanguage:
+    if raw is None or not raw.strip():
+        return "auto"
+    cleaned = raw.strip().lower()
+    if cleaned not in VALID_SPEECH_LANGUAGES:
+        raise ValueError("SPEECH_LANGUAGE must be 'auto', 'uk', or 'en'.")
+    return cleaned  # type: ignore[return-value]
+
+
 @dataclass(frozen=True)
 class Settings:
     action_mode: ActionMode = "mock"
@@ -58,9 +131,26 @@ class Settings:
     model_name: str | None = None
     stt_api_key: str | None = None
     stt_model: str | None = None
+    speech_language: SpeechLanguage = "auto"
     openai_base_url: str = DEFAULT_OPENAI_BASE_URL
     model_timeout_seconds: float = DEFAULT_MODEL_TIMEOUT_SECONDS
     stt_timeout_seconds: float = DEFAULT_STT_TIMEOUT_SECONDS
+
+    def public_status(self, storage_label: str = "backend/.env") -> dict:
+        """Return strictly non-secret configuration metadata for the local UI."""
+        has_model_key = bool(self.model_api_key)
+        has_stt_key = bool(self.stt_api_key)
+        return {
+            "action_mode": self.action_mode,
+            "has_model_api_key": has_model_key,
+            "has_stt_api_key": has_stt_key,
+            "model_name": self.model_name,
+            "stt_model": self.stt_model,
+            "speech_language": self.speech_language,
+            "llm_ready": self.action_mode == "live" and has_model_key and bool(self.model_name),
+            "stt_ready": self.action_mode == "live" and has_stt_key and bool(self.stt_model),
+            "storage": storage_label,
+        }
 
     @classmethod
     def from_env(
@@ -84,7 +174,13 @@ class Settings:
         parsed = urlparse(base_url)
         valid_https = parsed.scheme == "https" and bool(parsed.hostname)
         valid_local = parsed.scheme == "http" and parsed.hostname in ("127.0.0.1", "localhost")
-        if not (valid_https or valid_local) or parsed.username or parsed.password:
+        if (
+            not (valid_https or valid_local)
+            or parsed.username
+            or parsed.password
+            or parsed.query
+            or parsed.fragment
+        ):
             raise ValueError("OPENAI_BASE_URL must use https:// (or localhost for local testing).")
 
         return cls(
@@ -93,6 +189,7 @@ class Settings:
             model_name=_clean_optional(merged.get("MODEL_NAME")),
             stt_api_key=stt_key,
             stt_model=_clean_optional(merged.get("STT_MODEL")),
+            speech_language=_parse_speech_language(merged.get("SPEECH_LANGUAGE")),
             openai_base_url=base_url,
             model_timeout_seconds=_parse_timeout(
                 merged.get("MODEL_TIMEOUT_SECONDS"),
@@ -105,3 +202,78 @@ class Settings:
                 "STT_TIMEOUT_SECONDS",
             ),
         )
+
+
+class RuntimeSettings:
+    """Thread-safe server-side runtime settings holder with atomic 0600 file persistence."""
+
+    def __init__(self, initial: Settings, env_file: Path | None = None):
+        self._lock = Lock()
+        self._current = initial
+        self._env_file = env_file
+        self._storage_label = "backend/.env" if env_file is not None else "memory"
+
+    def snapshot(self) -> Settings:
+        with self._lock:
+            return self._current
+
+    def public_status(self) -> dict:
+        with self._lock:
+            return self._current.public_status(storage_label=self._storage_label)
+
+    def update(
+        self,
+        *,
+        action_mode: ActionMode | None = None,
+        api_key: str | None = None,
+        clear_api_key: bool = False,
+        update_model_name: bool = False,
+        model_name: str | None = None,
+        update_stt_model: bool = False,
+        stt_model: str | None = None,
+        speech_language: SpeechLanguage | None = None,
+    ) -> dict:
+        with self._lock:
+            cur = self._current
+            next_mode = action_mode if action_mode is not None else cur.action_mode
+            if clear_api_key:
+                next_model_key = None
+                next_stt_key = None
+            elif api_key is not None:
+                next_model_key = api_key
+                next_stt_key = api_key
+            else:
+                next_model_key = cur.model_api_key
+                next_stt_key = cur.stt_api_key
+
+            next_model_name = model_name if update_model_name else cur.model_name
+            next_stt_model = stt_model if update_stt_model else cur.stt_model
+            next_lang = speech_language if speech_language is not None else cur.speech_language
+
+            candidate = replace(
+                cur,
+                action_mode=next_mode,
+                model_api_key=next_model_key,
+                stt_api_key=next_stt_key,
+                model_name=next_model_name,
+                stt_model=next_stt_model,
+                speech_language=next_lang,
+            )
+
+            if self._env_file is not None:
+                updates: dict[str, str | None] = {
+                    "ACTION_MODE": candidate.action_mode,
+                    "MODEL_NAME": candidate.model_name,
+                    "STT_MODEL": candidate.stt_model,
+                    "SPEECH_LANGUAGE": candidate.speech_language,
+                }
+                if clear_api_key:
+                    updates["MODEL_API_KEY"] = None
+                    updates["STT_API_KEY"] = None
+                elif api_key is not None:
+                    updates["MODEL_API_KEY"] = api_key
+                    updates["STT_API_KEY"] = None
+                write_env_file(self._env_file, updates)
+
+            self._current = candidate
+            return self._current.public_status(storage_label=self._storage_label)

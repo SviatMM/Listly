@@ -12,7 +12,7 @@ from . import store
 from .actions import ActionError, Actions
 from .audio import read_bounded_audio_request
 from .commands import ProposeFn, handle_command
-from .config import Settings
+from .config import RuntimeSettings, Settings
 from .providers import (
     CommandProvider,
     NoSpeechError,
@@ -24,12 +24,17 @@ from .providers import (
 )
 from .schemas import (
     CommandRequest,
+    ConfirmationRequest,
+    CreateRequest,
     MAX_COMMAND_LENGTH,
+    SelectionRequest,
+    SettingsUpdateRequest,
     _FORBIDDEN_CMD_CHARS,
     _has_surrogate,
 )
 
 DEFAULT_DB = Path(__file__).resolve().parents[1] / "data" / "todos.sqlite3"
+NO_STORE_HEADERS = {"Cache-Control": "no-store"}
 
 
 def error(status: int, code: str, message: str) -> JSONResponse:
@@ -37,7 +42,7 @@ def error(status: int, code: str, message: str) -> JSONResponse:
 
 
 def _check_local_origin(request: Request) -> None:
-    """Block cross-site browser requests (especially multipart CORS simple requests)."""
+    """Block cross-site browser requests on local mutations, uploads and settings."""
     fetch_site = (request.headers.get("sec-fetch-site") or "").strip().lower()
     if fetch_site == "cross-site":
         raise ActionError(403, "forbidden_origin", "Cross-site requests are not allowed.")
@@ -71,31 +76,34 @@ def create_app(
     propose_fn: CommandProvider | ProposeFn | None = None,
     settings: Settings | None = None,
     transcriber: Transcriber | None = None,
+    env_file: Path | None = None,
 ) -> FastAPI:
-    resolved_settings = settings or Settings()
+    runtime = RuntimeSettings(settings or Settings(), env_file=env_file)
     actions = Actions(path)
 
-    command_provider: CommandProvider | ProposeFn | None = propose_fn
-    if command_provider is None and resolved_settings.action_mode == "live":
-        command_provider = OpenAICommandProvider(
-            api_key=resolved_settings.model_api_key,
-            model=resolved_settings.model_name,
-            base_url=resolved_settings.openai_base_url,
-            timeout_seconds=resolved_settings.model_timeout_seconds,
-        )
+    def resolve_command_provider(cfg: Settings) -> CommandProvider | ProposeFn | None:
+        if propose_fn is not None:
+            return propose_fn
+        if cfg.action_mode == "live":
+            return OpenAICommandProvider(
+                api_key=cfg.model_api_key,
+                model=cfg.model_name,
+                base_url=cfg.openai_base_url,
+                timeout_seconds=cfg.model_timeout_seconds,
+            )
+        return None
 
-    stt_provider: Transcriber
-    if transcriber is not None:
-        stt_provider = transcriber
-    elif resolved_settings.action_mode == "live":
-        stt_provider = OpenAITranscriber(
-            api_key=resolved_settings.stt_api_key,
-            model=resolved_settings.stt_model,
-            base_url=resolved_settings.openai_base_url,
-            timeout_seconds=resolved_settings.stt_timeout_seconds,
-        )
-    else:
-        stt_provider = UnavailableTranscriber()
+    def resolve_transcriber(cfg: Settings) -> Transcriber:
+        if transcriber is not None:
+            return transcriber
+        if cfg.action_mode == "live":
+            return OpenAITranscriber(
+                api_key=cfg.stt_api_key,
+                model=cfg.stt_model,
+                base_url=cfg.openai_base_url,
+                timeout_seconds=cfg.stt_timeout_seconds,
+            )
+        return UnavailableTranscriber()
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -110,6 +118,8 @@ def create_app(
             return error(422, "invalid_request", "Enter one command (up to 500 characters) and a valid list.")
         if request.url.path == "/api/confirmations":
             return error(422, "invalid_request", "Invalid confirmation. Request a new preview.")
+        if request.url.path == "/api/settings":
+            return error(422, "invalid_request", "Check the mode, model IDs, speech language, and API key format.")
         return error(422, "invalid_request", "Check the task fields, list and version.")
 
     @app.exception_handler(sqlite3.Error)
@@ -126,29 +136,60 @@ def create_app(
 
     @app.get("/api/tasks")
     def tasks():
-        return store.read_snapshot(path, mode=resolved_settings.action_mode)
+        cfg = runtime.snapshot()
+        return store.read_snapshot(path, mode=cfg.action_mode)
+
+    @app.get("/api/settings")
+    def get_settings(request: Request):
+        _check_local_origin(request)
+        return JSONResponse(content=runtime.public_status(), headers=NO_STORE_HEADERS)
+
+    @app.put("/api/settings")
+    def update_settings(body: SettingsUpdateRequest, request: Request):
+        _check_local_origin(request)
+        fields = body.model_fields_set
+        try:
+            status = runtime.update(
+                action_mode=body.action_mode if "action_mode" in fields else None,
+                api_key=body.api_key if "api_key" in fields else None,
+                clear_api_key=body.clear_api_key,
+                update_model_name="model_name" in fields,
+                model_name=body.model_name,
+                update_stt_model="stt_model" in fields,
+                stt_model=body.stt_model,
+                speech_language=body.speech_language if "speech_language" in fields else None,
+            )
+        except OSError:
+            raise ActionError(500, "settings_error", "Could not save local settings.") from None
+        except ValueError:
+            raise ActionError(422, "invalid_request", "Invalid settings value.") from None
+        return JSONResponse(content=status, headers=NO_STORE_HEADERS)
 
     @app.post("/api/commands")
     def commands(body: CommandRequest, request: Request):
         _check_local_origin(request)
+        cfg = runtime.snapshot()
         return handle_command(
             body,
             actions,
-            command_provider,
-            mode=resolved_settings.action_mode,
+            resolve_command_provider(cfg),
+            mode=cfg.action_mode,
         )
 
     @app.post("/api/transcribe")
     async def transcribe(request: Request):
         _check_local_origin(request)
+        cfg = runtime.snapshot()
+        stt_provider = resolve_transcriber(cfg)
         upload = await read_bounded_audio_request(request)
+        language = upload.language or (None if cfg.speech_language == "auto" else cfg.speech_language)
         try:
             raw_text = await asyncio.to_thread(
                 stt_provider.transcribe,
                 upload.data,
                 upload.content_type,
                 upload.filename,
-                upload.language,
+                language,
             )
         except ActionError:
             raise
@@ -166,6 +207,14 @@ def create_app(
             ) from None
         return {"text": _validate_transcript(raw_text)}
 
-    app.post("/api/actions")(actions.execute)
-    app.post("/api/confirmations")(actions.confirm)
+    @app.post("/api/actions")
+    def execute_action(body: CreateRequest | SelectionRequest, request: Request):
+        _check_local_origin(request)
+        return actions.execute(body)
+
+    @app.post("/api/confirmations")
+    def confirm_action(body: ConfirmationRequest, request: Request):
+        _check_local_origin(request)
+        return actions.confirm(body)
+
     return app

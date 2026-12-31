@@ -133,6 +133,18 @@ def parse_multipart_audio(content_type: str, body: bytes) -> AudioUpload:
         raise ActionError(422, "invalid_request", "Send audio as multipart/form-data.")
     if "boundary=" not in content_type.lower():
         raise ActionError(422, "invalid_request", "Missing multipart boundary.")
+    boundary_match = re.search(r'boundary=(?:"([^"]+)"|([^;\s]+))', content_type, re.I)
+    if not boundary_match:
+        raise ActionError(422, "invalid_request", "Missing multipart boundary.")
+    boundary_token = (boundary_match.group(1) or boundary_match.group(2) or "").strip()
+    if not boundary_token or len(boundary_token) > 128:
+        raise ActionError(422, "invalid_request", "Invalid multipart boundary.")
+    try:
+        boundary_marker = f"--{boundary_token}".encode("latin-1", errors="strict")
+    except UnicodeEncodeError as exc:
+        raise ActionError(422, "invalid_request", "Invalid Content-Type header.") from exc
+    if body.count(boundary_marker) > MAX_MULTIPART_PARTS + 2:
+        raise ActionError(422, "invalid_request", "Invalid multipart audio payload.")
 
     try:
         header = f"Content-Type: {content_type}\r\nMIME-Version: 1.0\r\n\r\n".encode("latin-1", errors="strict")

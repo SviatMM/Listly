@@ -8,6 +8,10 @@ MAX_TITLE_LENGTH = 500
 MAX_DESCRIPTION_LENGTH = 4000
 MAX_COMMAND_LENGTH = 500
 MAX_TOKEN_LENGTH = 128
+MAX_API_KEY_LENGTH = 256
+MAX_MODEL_NAME_LENGTH = 128
+
+_MODEL_NAME_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$")
 
 # Reject C0 controls (except tab/newline handled per field), DEL, zero-width and bidi overrides.
 _FORBIDDEN_TITLE_CHARS = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]")
@@ -111,3 +115,44 @@ class CommandRequest(BaseModel):
         if not cleaned:
             raise ValueError("Enter a command.")
         return cleaned
+
+
+class SettingsUpdateRequest(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+
+    action_mode: Literal["mock", "live"] | None = None
+    api_key: str | None = Field(None, max_length=MAX_API_KEY_LENGTH)
+    clear_api_key: bool = False
+    model_name: str | None = Field(None, max_length=MAX_MODEL_NAME_LENGTH)
+    stt_model: str | None = Field(None, max_length=MAX_MODEL_NAME_LENGTH)
+    speech_language: Literal["auto", "uk", "en"] | None = None
+
+    @field_validator("api_key")
+    @classmethod
+    def validate_api_key(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("Enter a non-empty API key or use clear_api_key.")
+        if any(ord(ch) < 33 or ord(ch) > 126 for ch in cleaned):
+            raise ValueError("API key contains unsupported whitespace or non-ASCII characters.")
+        return cleaned
+
+    @field_validator("model_name", "stt_model")
+    @classmethod
+    def validate_model_id(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        if not cleaned:
+            return None
+        if not _MODEL_NAME_PATTERN.fullmatch(cleaned):
+            raise ValueError("Enter a valid model ID.")
+        return cleaned
+
+    @model_validator(mode="after")
+    def validate_key_intent(self) -> Self:
+        if self.clear_api_key and self.api_key is not None:
+            raise ValueError("Provide either api_key or clear_api_key, not both.")
+        return self
