@@ -1,10 +1,38 @@
 # Voice To-Do Assistant · Agiliway
 
-Підготовчий етап. Реалізації й команд запуску ще немає. Бюджет завдання 4–8 годин. Роботодавець дозволяє web, mobile або fullstack та заохочує AI. Погоджено локальний React + TypeScript, FastAPI, SQLite та дизайн Task Manager. Застосунок ще не має випущеної версії.
+## Етап [#1](https://github.com/SviatMM/voice-todo-assistant/issues/1) · створення і перегляд
+
+У гілці `feat/1-task-crud-foundation` працюють локальні Inbox та Add task. Релізу й тега ще немає. Решта функцій нижче — план завдання. Ключі, зовнішній AI і мікрофон на цьому етапі не потрібні.
+
+### Запуск на macOS
+
+Перевірено з Python 3.12, uv, Node.js 26 і npm 11. Відкрити два термінали в корені репозиторію на гілці етапу. У першому запустити API.
+
+```sh
+uv venv --python 3.12 .venv
+uv pip install -r backend/requirements.txt
+.venv/bin/python -m uvicorn backend.main:app --host 127.0.0.1 --port 8765
+```
+
+У другому запустити React.
+
+```sh
+npm --prefix frontend ci
+npm --prefix frontend run dev
+```
+
+Відкрити [Inbox](http://127.0.0.1:5173). Після першого встановлення для повторного запуску достатньо останньої команди з кожного блока. Зупинка через Ctrl+C. Не відкривати порти назовні.
+
+**Перевірка.** Add task → ввести назву → Create task. Опис і дата необов’язкові, час потребує дати. Перезапустити API та оновити сторінку. [GET /api/tasks](http://127.0.0.1:5173/api/tasks) читає той самий файл `data/todos.sqlite3`. Для ізольованого прогону задати `TODO_DB_PATH` перед запуском API. Значення `mode: "mock"` зарезервоване контрактом до етапу AI. Усі записи реальні, жодна модель зараз не викликається.
+
+```sh
+.venv/bin/python -m pytest -q backend/tests
+npm --prefix frontend run build
+```
 
 [Відкрити Explorer](architecture/explorer.html) · [Карта й контракти](architecture/MAP.md) · [Журнал захисту](DEFENSE.md)
 
-## Що має працювати
+## Що має працювати до здачі
 
 - Створити задачу, побачити список, позначити виконаною, видалити.
 - Проговорити команду й отримати текст через STT. Завжди мати змогу ввести команду вручну.
