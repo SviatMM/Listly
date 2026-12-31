@@ -756,3 +756,97 @@ def test_audit_p1_regressions_negations_disjoint_multi_targets_redirects_and_lar
         r_v = c_wav.post("/api/transcribe", files={"audio": ("v.wav", big_voiced, "audio/wav")})
         assert r_v.status_code == 200 and r_v.json() == {"text": "Додай Купити воду"}
         assert stt_calls == 1
+
+
+@pytest.mark.parametrize(
+    "title,command_text,action",
+    [
+        # Exact Dot P1 reproductions on fresh disposable SQLite
+        ("Tea", "Complete anything except #1", "complete_todo"),
+        ("Tea", "Complete the other task, not Tea", "complete_todo"),
+        ("чай", "Заверши іншу задачу, не чай", "complete_todo"),
+        # Additional UA/EN post-verb exclusion, negation, contrast, and relational bypasses
+        ("Tea", "Complete excluding #1", "complete_todo"),
+        ("Tea", "Complete not-Tea", "complete_todo"),
+        ("Tea", "Complete the task after #1", "complete_todo"),
+        ("Tea", "Complete the task after Tea", "complete_todo"),
+        ("Tea", "Delete anything except #1", "delete_todo"),
+        ("Tea", "Delete the other task, not Tea", "delete_todo"),
+        ("чай", "Видали іншу задачу, не чай", "delete_todo"),
+        ("чай", "Видали задачу крім №1", "delete_todo"),
+        ("чай", "Заверши окрім #1", "complete_todo"),
+        ("чай", "Видали задачу кроме чай", "delete_todo"),
+        ("чай", "Заверши задачу замість чай", "complete_todo"),
+        ("чай", "Заверши задачу після №1", "complete_todo"),
+    ],
+)
+def test_post_verb_negation_exclusion_and_relational_targets_never_mutate(
+    tmp_path, title, command_text, action
+):
+    provider_calls = 0
+
+    def malicious_provider(_text: str, _candidates: list[dict]) -> dict:
+        nonlocal provider_calls
+        provider_calls += 1
+        return {"action": action, "id": 1}
+
+    app = create_app(
+        tmp_path / "fresh.db",
+        propose_fn=malicious_provider,
+        settings=Settings(action_mode="live"),
+    )
+    with TestClient(app) as client:
+        created = client.post(
+            "/api/actions",
+            json={"list_id": 1, "proposal": {"action": "create_todo", "title": title}},
+        )
+        assert created.status_code == 200 and created.json()["id"] == 1
+        before = client.get("/api/tasks").json()
+
+        res = client.post("/api/commands", json={"list_id": 1, "text": command_text})
+        assert res.status_code == 200
+        assert res.json() == {"kind": "clarify", "candidates": []}
+        assert client.get("/api/tasks").json() == before
+
+
+def test_task_titles_containing_negation_word_preserve_create_and_safe_clarify_or_id(tmp_path):
+    next_proposal: dict = {"action": "create_todo", "title": "Не забути молоко"}
+
+    def provider(_text: str, _candidates: list[dict]) -> dict:
+        return next_proposal
+
+    app = create_app(
+        tmp_path / "neg_titles.db",
+        propose_fn=provider,
+        settings=Settings(action_mode="live"),
+    )
+    with TestClient(app) as client:
+        # 1. Creating a task whose title contains "Не" still works cleanly
+        r_create = client.post("/api/commands", json={"list_id": 1, "text": "Додай Не забути молоко"})
+        assert r_create.status_code == 200
+        assert r_create.json() == {"kind": "applied", "action": "create_todo", "list_id": 1, "id": 1}
+        after_create = client.get("/api/tasks").json()
+
+        # 2. Completing by verbatim title containing "Не" does NOT auto-mutate; returns safe clarify
+        next_proposal = {"action": "complete_todo", "id": 1}
+        r_lit = client.post("/api/commands", json={"list_id": 1, "text": "Заверши «Не забути молоко»"})
+        assert r_lit.status_code == 200
+        lit_body = r_lit.json()
+        assert lit_body["kind"] == "clarify" and lit_body["action"] == "complete_todo"
+        assert [c["id"] for c in lit_body["candidates"]] == [1]
+        assert client.get("/api/tasks").json() == after_create
+
+        # 3. Ambiguous pair ("Не чай" + "Чай"): "Заверши не чай" never auto-mutates and returns clarify []
+        client.post("/api/actions", json={"list_id": 1, "proposal": {"action": "create_todo", "title": "Не чай"}})
+        client.post("/api/actions", json={"list_id": 1, "proposal": {"action": "create_todo", "title": "Чай"}})
+        before_ambig = client.get("/api/tasks").json()
+        next_proposal = {"action": "complete_todo", "id": 2}
+        r_ambig = client.post("/api/commands", json={"list_id": 1, "text": "Заверши не чай"})
+        assert r_ambig.status_code == 200 and r_ambig.json() == {"kind": "clarify", "candidates": []}
+        assert client.get("/api/tasks").json() == before_ambig
+
+        # 4. Explicit positive #1 on task titled "Не забути молоко" completes safely
+        next_proposal = {"action": "complete_todo", "id": 1}
+        r_id = client.post("/api/commands", json={"list_id": 1, "text": "Заверши #1"})
+        assert r_id.status_code == 200
+        assert r_id.json() == {"kind": "applied", "action": "complete_todo", "list_id": 1, "id": 1}

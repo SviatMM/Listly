@@ -56,6 +56,32 @@ COMPOUND_CLAUSE = re.compile(
     r"(?:add|create|complete|finish|delete|remove|додай|створи|заверши|виконай|видали|прибери)\b",
     re.I,
 )
+EXCLUSION_PATTERN = re.compile(
+    r"\b("
+    r"not|no|never|none|nothing|neither|nor|except|excepting|excluding|excluded|exclude"
+    r"|without|besides|unless|instead|rather|other|another|else|different|opposite|wrong"
+    r"|but|however|though|although|skip|skipping|omit|omitting|ignore|ignoring|leave|keep"
+    r"|don't|dont|doesn't|doesnt|didn't|didnt|won't|wont|can't|cant|cannot"
+    r"|shouldn't|shouldnt|wouldn't|wouldnt|isn't|isnt|aren't|arent"
+    r"|apart\s+from|aside\s+from|anything\s+but|everything\s+but|all\s+but"
+    r"|не|ні|нет|нічого|жодної|жодного|жоден|жодну|ані"
+    r"|крім|окрім|кроме|поза|виключаючи|за\s+винятком|без"
+    r"|замість|вместо|інакше|іншу|інший|інше|інші|іншої|іншого|іншим|інших"
+    r"|другу|другий|друге|другі|другої|другого|другой|другую|другие|другое"
+    r"|але|проте|однак|однако|но|лиш\s+не|тільки\s+не|пропусти|пропустити|залиш|залишити|ігноруй"
+    r")\b",
+    re.I,
+)
+TARGET_WRAPPER_WORDS = frozenset({
+    "please", "pls", "kindly", "just", "now", "already", "hey", "hi", "listly",
+    "будь", "ласка", "просто", "зараз", "вже", "привіт",
+    "the", "a", "an", "this", "that", "my", "task", "todo", "item", "note", "number", "id",
+    "цю", "цей", "це", "моє", "мою", "мій", "задачу", "задача", "завдання", "запис", "пункт", "номер",
+    "as", "done", "completed", "finished", "off", "out", "up", "from", "in", "on",
+    "to", "trash", "list", "inbox", "here",
+    "як", "виконану", "виконаним", "виконаною", "виконане", "завершену", "завершеним", "готовою",
+    "готовим", "готово", "зроблено", "зробленою", "зі", "з", "у", "в", "до", "списку", "кошик", "кошика",
+})
 EDGE_PUNCT = ".,!?;:\"'()[]{}«»…—–-“”‘’"
 APOSTROPHES = str.maketrans({"\u2019": "'", "\u02bc": "'", "\u2018": "'"})
 
@@ -306,6 +332,34 @@ def _handle_live_command(
     if leading is None:
         return clarify
 
+    text_tokens = _word_tokens(cleaned_text)
+    payload_tokens = text_tokens[verb_idx + 1 :]
+    if not payload_tokens:
+        return clarify
+
+    # Fail closed on post-verb negation, exclusion, or contrast for complete/delete
+    # (e.g. "Complete anything except #1", "Заверши іншу задачу, не чай").
+    # Create titles like "Додай Не забути молоко" remain allowed.
+    if leading in ("complete_todo", "delete_todo") and EXCLUSION_PATTERN.search(" ".join(payload_tokens)):
+        exact_literal = [
+            row for row in rows
+            if _word_tokens(row["title"]) == payload_tokens
+            and (leading != "complete_todo" or row["status"] == "open")
+        ]
+        other_submatch = any(
+            _contains_subsequence(payload_tokens, _word_tokens(row["title"]))
+            and _word_tokens(row["title"]) != payload_tokens
+            for row in rows
+        )
+        if exact_literal and not other_submatch and explicit_id is None:
+            return {"kind": "clarify", "action": leading, "candidates": _format_candidates(exact_literal)}
+        return clarify
+
+    if leading in ("complete_todo", "delete_todo") and explicit_id is not None:
+        id_tokens = [tok for tok in payload_tokens if not EXPLICIT_ID.fullmatch(tok)]
+        if any(tok not in TARGET_WRAPPER_WORDS for tok in id_tokens):
+            return clarify
+
     if provider is None:
         raise ActionError(503, "unavailable", "Live AI command provider is not configured on the server.")
 
@@ -320,7 +374,6 @@ def _handle_live_command(
     except Exception:
         raise ActionError(502, "provider_error", "Could not process the command. Try again.") from None
 
-    text_tokens = _word_tokens(cleaned_text)
     if isinstance(raw, dict) and raw.get("kind") == "clarify" and set(raw) <= {"kind", "action"}:
         clarify_action = raw.get("action")
         if clarify_action in ("complete_todo", "delete_todo") and clarify_action == leading:
@@ -341,7 +394,6 @@ def _handle_live_command(
         if explicit_id is not None or SCHEDULE.search(cleaned_text):
             return clarify
         title_tokens = _word_tokens(proposal.title)
-        payload_tokens = text_tokens[verb_idx + 1 :]
         if not title_tokens or not _contains_subsequence(payload_tokens, title_tokens):
             return clarify
         return actions.execute(CreateRequest(
@@ -367,7 +419,6 @@ def _handle_live_command(
 
     # Keep only non-subsumed title matches: 'Tea' inside 'Green Tea' yields to 'Green Tea',
     # while disjoint targets ('Milk' and 'Green Tea', or 'Green Tea and Tea') require clarify.
-    payload_tokens = text_tokens[verb_idx + 1 :]
     all_spans: list[tuple[dict, list[tuple[int, int]]]] = []
     for row in rows:
         spans = _subsequence_spans(payload_tokens, _word_tokens(row["title"]))
@@ -400,6 +451,14 @@ def _handle_live_command(
             else (best_full or _partial_live_matches(text_tokens, rows, proposal.action))
         )
         return {"kind": "clarify", "action": proposal.action, "candidates": _format_candidates(matches)}
+
+    selected_spans = next((spans for row, spans in all_spans if row["id"] == selected["id"]), [])
+    if len(selected_spans) != 1:
+        return clarify
+    start, end = selected_spans[0]
+    outside_tokens = payload_tokens[:start] + payload_tokens[end:]
+    if any(tok not in TARGET_WRAPPER_WORDS for tok in outside_tokens):
+        return clarify
 
     return actions.execute(SelectionRequest(
         list_id=body.list_id, version=selected["version"], proposal=proposal
