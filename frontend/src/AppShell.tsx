@@ -96,6 +96,7 @@ export function AppShell() {
   const [voiceState, setVoiceState] = useState<VoiceState>('idle')
   const [recordingSeconds, setRecordingSeconds] = useState(0)
   const commandInput = useRef<HTMLInputElement>(null)
+  const cancelVoiceButton = useRef<HTMLButtonElement>(null)
   const stopVoiceButton = useRef<HTMLButtonElement>(null)
   const [notice, setNotice] = useState('')
   const [noticeAction, setNoticeAction] = useState<NoticeAction | null>(null)
@@ -335,7 +336,27 @@ export function AppShell() {
   useEffect(() => {
     if (voiceState === 'recording') {
       stopVoiceButton.current?.focus()
+    } else if (voiceState === 'requesting' || voiceState === 'transcribing') {
+      cancelVoiceButton.current?.focus()
     }
+  }, [voiceState])
+
+  useEffect(() => {
+    if (voiceState === 'idle') return
+    function onWindowKeyDown(event: KeyboardEvent) {
+      if (
+        event.key !== 'Escape' ||
+        event.defaultPrevented ||
+        formDialog.current?.open ||
+        confirmDialog.current?.open
+      ) {
+        return
+      }
+      event.preventDefault()
+      cancelVoice()
+    }
+    window.addEventListener('keydown', onWindowKeyDown)
+    return () => window.removeEventListener('keydown', onWindowKeyDown)
   }, [voiceState])
 
   useEffect(() => {
@@ -901,7 +922,7 @@ export function AppShell() {
       }
     }}>
       <TopBar collapsed={collapsed} toggle={() => setCollapsed(!collapsed)}>
-        <TaskIsland inputRef={commandInput} stopButtonRef={stopVoiceButton} text={command} listName={commandList?.name}
+        <TaskIsland inputRef={commandInput} cancelButtonRef={cancelVoiceButton} stopButtonRef={stopVoiceButton} text={command} listName={commandList?.name}
           busy={busy} demo={data?.mode === 'mock'}
           voiceState={voiceState}
           recordingSeconds={recordingSeconds}

@@ -4,6 +4,7 @@ import { formatRecordingTime, type VoiceState } from './voice'
 
 export function TaskIsland({
   inputRef,
+  cancelButtonRef,
   stopButtonRef,
   text,
   listName,
@@ -18,6 +19,7 @@ export function TaskIsland({
   onCancelVoice,
 }: {
   inputRef: RefObject<HTMLInputElement | null>
+  cancelButtonRef: RefObject<HTMLButtonElement | null>
   stopButtonRef: RefObject<HTMLButtonElement | null>
   text: string
   listName?: string
@@ -65,6 +67,7 @@ export function TaskIsland({
             )}
           </span>
           <button
+            ref={cancelButtonRef}
             type="button"
             aria-label={voiceState === 'transcribing' ? 'Cancel transcription' : 'Cancel recording'}
             title="Cancel (Escape)"
