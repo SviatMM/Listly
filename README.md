@@ -2,7 +2,7 @@
 
 ## Етап [#2](https://github.com/SviatMM/voice-todo-assistant/issues/2) · ручне керування задачами
 
-Прийнята [v0.1.0](https://github.com/SviatMM/voice-todo-assistant/tree/v0.1.0) містить створення та перегляд. У локальній гілці `feat/ui-figma-polish` інтегровано завершення й переміщення до Trash з #2 та частину інтерфейсу #5. Гілка очікує незалежного приймання.
+Прийнята [v0.1.0](https://github.com/SviatMM/voice-todo-assistant/tree/v0.1.0) містить створення та перегляд. У прийнятій [v0.2.0](https://github.com/SviatMM/voice-todo-assistant/tree/v0.2.0) інтегровано завершення й переміщення до Trash з #2 та частину інтерфейсу #5.
 
 Працюють ручна форма, вибір наявного списку, дати й часу, Today, Upcoming, Completed і Trash. Demo позначає режим mock. Задачі зберігаються в SQLite. Острівець ще не приймає команди, AI і мікрофон не підключено. Вимкнені елементи Search, More, Filter, Add list, Attach, Dictate, Calendar і Settings не виконують дій.
 
