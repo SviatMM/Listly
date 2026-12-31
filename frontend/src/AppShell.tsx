@@ -59,8 +59,12 @@ export function AppShell() {
 
   function openForm() {
     setNotice('')
-    setFormError('')
-    dialog.current?.showModal()
+    if (!dialog.current) return
+    setFormError(dialog.current.returnValue === 'unconfirmed'
+      ? 'Draft restored. Check the list for this task before retrying.'
+      : '')
+    dialog.current.returnValue = ''
+    dialog.current.showModal()
     title.current?.focus()
   }
 
@@ -86,15 +90,14 @@ export function AppShell() {
         title: value('title'), description: value('description') || null,
         due_date: value('date') || null, due_time: value('time') || null,
       })
-      form.reset()
       dialog.current?.close()
       setNotice('Task created.')
       setRecent(result.id)
       await refresh(result.id)
     } catch (err) {
       if (err instanceof TypeError || err instanceof SyntaxError) {
-        dialog.current?.close()
-        setNotice('Save could not be confirmed. Check the list before retrying.')
+        dialog.current?.close('unconfirmed')
+        setNotice('Save could not be confirmed. Check the list before retrying. Add task reopens your draft.')
         await refresh()
       } else {
         setFormError(err instanceof Error ? err.message : 'Could not save task.')
@@ -133,7 +136,11 @@ export function AppShell() {
       </section>
     </main>
     <dialog ref={dialog} aria-labelledby="heading" onCancel={e => { if (saving) e.preventDefault() }}
-      onClose={() => dialog.current?.querySelector('form')?.reset()}>
+      onClose={event => {
+        if (event.currentTarget.returnValue !== 'unconfirmed') {
+          event.currentTarget.querySelector('form')?.reset()
+        }
+      }}>
       <form onSubmit={submit}>
         <header><h2 id="heading">New task</h2>
           <button type="button" aria-label="Close" disabled={saving} onClick={() => dialog.current?.close()}><Icon name="close" /></button>

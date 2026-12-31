@@ -34,5 +34,9 @@ export async function createTask(listId: number, fields: Fields): Promise<Applie
   })
   const result = await response.json()
   if (!response.ok) throw new Error(result.message || 'Could not save task.')
+  if (result?.kind !== 'applied' || result.action !== 'create_todo' ||
+      result.list_id !== listId || !Number.isSafeInteger(result.id) || result.id < 1) {
+    throw new TypeError('Unconfirmed create response.')
+  }
   return result
 }
