@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { applyTaskAction, createTask, readTasks, resolveDelete, type DeletePreview, type Snapshot, type TaskList, type Todo } from './api'
+import { createLatestRequestGuard, isReloadDisabled, restoreFocus, runLatestRefresh } from './uiGuards'
 
 const paths = {
   tasks: 'M3 6l2 2 4-5 M12 6h9 M3 16l2 2 4-5 M12 16h9',
@@ -17,7 +18,7 @@ function Icon({ name }: { name: keyof typeof paths }) {
 
 function TaskRow({ task, list, view, busy, recent, onComplete, onDelete }: {
   task: Todo; list?: TaskList; view: View; busy: boolean; recent: boolean
-  onComplete: (task: Todo) => void; onDelete: (task: Todo, button: HTMLButtonElement) => void
+  onComplete: (task: Todo, checkbox: HTMLInputElement) => void; onDelete: (task: Todo, button: HTMLButtonElement) => void
 }) {
   const complete = view === 'completed'
   const inTrash = view === 'trash'
@@ -26,7 +27,7 @@ function TaskRow({ task, list, view, busy, recent, onComplete, onDelete }: {
       {!inTrash && <label className="complete-control">
         <input type="checkbox" checked={complete} disabled={complete || busy}
           aria-label={complete ? `${task.title} completed (task ${task.id})` : `Mark ${task.title} complete (task ${task.id})`}
-          onChange={() => onComplete(task)} />
+          onChange={event => onComplete(task, event.currentTarget)} />
       </label>}
       <div><strong>{task.title}</strong>
         {task.description && <p>{task.description}</p>}
@@ -52,42 +53,48 @@ export function AppShell() {
   const [recent, setRecent] = useState<number>()
   const [view, setView] = useState<View>('open')
   const [pendingDelete, setPendingDelete] = useState<DeletePreview>()
+  const refreshGuard = useRef(createLatestRequestGuard())
   const confirmDialog = useRef<HTMLDialogElement>(null)
   const deleteTrigger = useRef<HTMLButtonElement | null>(null)
+  const completeTrigger = useRef<HTMLInputElement | null>(null)
+  const addTaskButton = useRef<HTMLButtonElement>(null)
+  const headingRef = useRef<HTMLHeadingElement>(null)
+  const pendingFocus = useRef<'delete' | 'form' | 'complete' | null>(null)
   const pendingCreation = useRef<number | null>(null)
   const cancelButton = useRef<HTMLButtonElement>(null)
   const formDialog = useRef<HTMLDialogElement>(null)
   const title = useRef<HTMLInputElement>(null)
 
   async function refresh(expected?: { id: number; listId: number; state: 'open' | 'done' | 'trash' }): Promise<boolean> {
-    setLoading(true)
-    setError('')
-    try {
-      const snapshot = await readTasks()
-      setData(snapshot)
-      if (pendingCreation.current && snapshot.todos.some(task => task.id === pendingCreation.current)) {
-        pendingCreation.current = null
-        if (formDialog.current) {
-          formDialog.current.returnValue = ''
-          formDialog.current.querySelector('form')?.reset()
+    return runLatestRefresh({
+      guard: refreshGuard.current,
+      load: readTasks,
+      onStart: () => setError(''),
+      onLoadingChange: setLoading,
+      onData: snapshot => {
+        setData(snapshot)
+        if (pendingCreation.current && snapshot.todos.some(task => task.id === pendingCreation.current)) {
+          pendingCreation.current = null
+          if (formDialog.current) {
+            formDialog.current.returnValue = ''
+            formDialog.current.querySelector('form')?.reset()
+          }
         }
-      }
-      if (expected) {
-        const task = snapshot.todos.find(item => item.id === expected.id)
-        const verified = task?.list_id === expected.listId &&
-          (expected.state === 'trash' ? task.deleted_at !== null : task.deleted_at === null && task.status === expected.state)
-        if (!verified) {
-          setError('The server response did not match the current task state. Reload to check before trying again.')
-          return false
+        if (expected) {
+          const task = snapshot.todos.find(item => item.id === expected.id)
+          const verified = task?.list_id === expected.listId &&
+            (expected.state === 'trash' ? task.deleted_at !== null : task.deleted_at === null && task.status === expected.state)
+          if (!verified) {
+            setError('The server response did not match the current task state. Reload to check before trying again.')
+            return false
+          }
         }
-      }
-      return true
-    } catch {
-      setError('The server response could not be verified. Reload the task list before trying this action again.')
-      return false
-    } finally {
-      setLoading(false)
-    }
+        return true
+      },
+      onError: () => {
+        setError('The server response could not be verified. Reload the task list before trying this action again.')
+      },
+    })
   }
 
   useEffect(() => { void refresh() }, [])
@@ -99,11 +106,17 @@ export function AppShell() {
   }, [pendingDelete])
 
   useEffect(() => {
-    if (!pendingDelete && !saving && deleteTrigger.current) {
-      deleteTrigger.current.focus()
-      deleteTrigger.current = null
-    }
-  }, [pendingDelete, saving])
+    if (saving || loading || pendingDelete || formDialog.current?.open || confirmDialog.current?.open) return
+    const target = pendingFocus.current
+    if (!target) return
+    pendingFocus.current = null
+    const trigger = target === 'delete' ? deleteTrigger.current
+      : target === 'complete' ? completeTrigger.current
+        : addTaskButton.current
+    deleteTrigger.current = null
+    completeTrigger.current = null
+    restoreFocus(trigger, headingRef.current)
+  }, [pendingDelete, saving, loading, view])
 
   function openForm() {
     setNotice('')
@@ -132,6 +145,7 @@ export function AppShell() {
       })
       const verified = await refresh({ id: result.id, listId: result.list_id, state: 'open' })
       if (!verified) pendingCreation.current = result.id
+      pendingFocus.current = 'form'
       formDialog.current?.close(verified ? '' : 'unconfirmed')
       if (verified) {
         setView('open')
@@ -140,6 +154,7 @@ export function AppShell() {
       }
     } catch (err) {
       if (err instanceof TypeError || err instanceof SyntaxError) {
+        pendingFocus.current = 'form'
         formDialog.current?.close('unconfirmed')
         setNotice('Save could not be confirmed. Check the list before retrying. Add task reopens your draft.')
         await refresh()
@@ -153,8 +168,10 @@ export function AppShell() {
     setError(refreshed ? message : message + ' Reload the list before retrying.')
   }
 
-  async function complete(task: Todo) {
+  async function complete(task: Todo, checkbox: HTMLInputElement) {
     if (saving || task.status !== 'open' || task.deleted_at) return
+    completeTrigger.current = checkbox
+    pendingFocus.current = 'complete'
     setSaving(true); setNotice(''); setError('')
     try {
       const result = await applyTaskAction(task.list_id, task.version, 'complete_todo', task.id)
@@ -172,11 +189,12 @@ export function AppShell() {
 
   async function startDelete(task: Todo, button: HTMLButtonElement) {
     if (saving || task.deleted_at) return
+    deleteTrigger.current = button
+    pendingFocus.current = 'delete'
     setSaving(true); setNotice(''); setError('')
     try {
       const result = await applyTaskAction(task.list_id, task.version, 'delete_todo', task.id)
       if (result.kind !== 'preview' || result.title !== task.title) throw new TypeError('Preview did not match the selected task.')
-      deleteTrigger.current = button
       setPendingDelete(result)
     } catch (err) {
       await recover(err, 'Could not verify the task for deletion.')
@@ -219,7 +237,7 @@ export function AppShell() {
             aria-pressed={view === item} disabled={saving || loading}
             onClick={() => { setView(item); setNotice(''); setRecent(undefined) }}>
             <Icon name={item === 'trash' ? 'trash' : 'inbox'} />{label}
-            {item === 'open' && <span>{data?.todos.filter(task => !task.deleted_at && task.status === 'open').length ?? 0}</span>}
+            {item === 'open' && <span>{(data?.todos ?? []).filter(task => !task.deleted_at && task.status === 'open').length}</span>}
           </button>
         })}
       </nav>
@@ -227,13 +245,13 @@ export function AppShell() {
     <main>
       <section>
         <header>
-          <div><h1>{heading}</h1><p>{new Date().toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })}</p></div>
-          {view === 'open' && <button className="primary" onClick={openForm} disabled={!lists.length || loading || saving}>
+          <div><h1 ref={headingRef} tabIndex={-1}>{heading}</h1><p>{new Date().toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })}</p></div>
+          {view === 'open' && <button ref={addTaskButton} className="primary" onClick={openForm} disabled={!lists.length || loading || saving}>
             <Icon name="plus" />Add task
           </button>}
         </header>
         <div role="status" aria-live="polite">{notice || (loading && 'Loading tasks…')}</div>
-        {error && <div role="alert">{error} <button disabled={loading} onClick={() => refresh()}>Reload</button></div>}
+        {error && <div role="alert">{error} <button disabled={isReloadDisabled(loading, saving)} onClick={() => refresh()}>Reload</button></div>}
         {data && <>
           <div className="columns"><div>{heading} <span>{tasks.length}</span></div><span>List</span><span>Due date &amp; time</span>{view !== 'trash' && <span className="action-heading">Actions</span>}</div>
           {tasks.length ? <ul>{tasks.map(task => <TaskRow key={task.id} task={task}
@@ -245,7 +263,14 @@ export function AppShell() {
       </section>
     </main>
     <dialog ref={formDialog} aria-labelledby="heading" onCancel={e => { if (saving) e.preventDefault() }}
-      onClose={event => { if (event.currentTarget.returnValue !== 'unconfirmed') event.currentTarget.querySelector('form')?.reset() }}>
+      onClose={event => {
+        if (event.currentTarget.returnValue !== 'unconfirmed') event.currentTarget.querySelector('form')?.reset()
+        if (saving || loading) {
+          pendingFocus.current = 'form'
+        } else {
+          restoreFocus(addTaskButton.current, headingRef.current)
+        }
+      }}>
       <form onSubmit={submit}>
         <header><h2 id="heading">New task</h2>
           <button type="button" aria-label="Close" disabled={saving} onClick={() => formDialog.current?.close()}>×</button>

@@ -1,0 +1,262 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { readTasks, type Snapshot } from '../src/api.ts'
+import {
+  createLatestRequestGuard,
+  isReloadDisabled,
+  restoreFocus,
+  runLatestRefresh,
+  type FocusableElement,
+} from '../src/uiGuards.ts'
+
+function deferred<T>() {
+  let resolve: (value: T) => void = () => {}
+  let reject: (reason?: unknown) => void = () => {}
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res
+    reject = rej
+  })
+  return { promise, resolve, reject }
+}
+
+function makeSnapshot(status: 'open' | 'done'): Snapshot {
+  return {
+    mode: 'mock',
+    lists: [{ id: 1, name: 'Personal' }],
+    todos: [{
+      id: 1,
+      list_id: 1,
+      title: 'Pay rent',
+      description: null,
+      due_date: null,
+      due_time: null,
+      status,
+      deleted_at: null,
+      version: 1,
+    }],
+  }
+}
+
+function makeFocusable(name: string, options: { isConnected: boolean; disabled?: boolean }): FocusableElement & { name: string; focused: number } {
+  const element = {
+    name,
+    isConnected: options.isConnected,
+    disabled: options.disabled,
+    focused: 0,
+    focus() {
+      element.focused += 1
+    },
+  }
+  return element
+}
+
+test('P1-2a: ignores stale out-of-order GET response', async () => {
+  const guard = createLatestRequestGuard()
+  const first = deferred<Snapshot>()
+  const second = deferred<Snapshot>()
+  let data: Snapshot | undefined
+  let error = ''
+  let loading = false
+
+  const p1 = runLatestRefresh({
+    guard,
+    load: () => first.promise,
+    onStart: () => { error = '' },
+    onData: snapshot => { data = snapshot; return true },
+    onError: () => { error = 'failed' },
+    onLoadingChange: next => { loading = next },
+  })
+  const p2 = runLatestRefresh({
+    guard,
+    load: () => second.promise,
+    onStart: () => { error = '' },
+    onData: snapshot => { data = snapshot; return true },
+    onError: () => { error = 'failed' },
+    onLoadingChange: next => { loading = next },
+  })
+
+  second.resolve(makeSnapshot('done'))
+  assert.equal(await p2, true)
+  assert.equal(data?.todos[0].status, 'done')
+  assert.equal(error, '')
+  assert.equal(loading, false)
+
+  first.resolve(makeSnapshot('open'))
+  assert.equal(await p1, false)
+  assert.equal(data?.todos[0].status, 'done')
+  assert.equal(error, '')
+  assert.equal(loading, false)
+})
+
+test('P1-2b: ignores error from stale GET after newer GET succeeded', async () => {
+  const guard = createLatestRequestGuard()
+  const first = deferred<Snapshot>()
+  const second = deferred<Snapshot>()
+  let data: Snapshot | undefined
+  let error = ''
+  let loading = false
+
+  const p1 = runLatestRefresh({
+    guard,
+    load: () => first.promise,
+    onStart: () => { error = '' },
+    onData: snapshot => { data = snapshot; return true },
+    onError: () => { error = 'stale error' },
+    onLoadingChange: next => { loading = next },
+  })
+  const p2 = runLatestRefresh({
+    guard,
+    load: () => second.promise,
+    onStart: () => { error = '' },
+    onData: snapshot => { data = snapshot; return true },
+    onError: () => { error = 'new error' },
+    onLoadingChange: next => { loading = next },
+  })
+
+  second.resolve(makeSnapshot('done'))
+  assert.equal(await p2, true)
+  assert.equal(data?.todos[0].status, 'done')
+  assert.equal(error, '')
+  assert.equal(loading, false)
+
+  first.reject(new Error('network timeout'))
+  assert.equal(await p1, false)
+  assert.equal(data?.todos[0].status, 'done')
+  assert.equal(error, '')
+  assert.equal(loading, false)
+})
+
+test('P1-2c: keeps loading true when stale GET finishes before newer GET', async () => {
+  const guard = createLatestRequestGuard()
+  const first = deferred<Snapshot>()
+  const second = deferred<Snapshot>()
+  let data: Snapshot | undefined
+  let error = ''
+  let loading = false
+
+  const p1 = runLatestRefresh({
+    guard,
+    load: () => first.promise,
+    onStart: () => { error = '' },
+    onData: snapshot => { data = snapshot; return true },
+    onError: () => { error = 'failed' },
+    onLoadingChange: next => { loading = next },
+  })
+  const p2 = runLatestRefresh({
+    guard,
+    load: () => second.promise,
+    onStart: () => { error = '' },
+    onData: snapshot => { data = snapshot; return true },
+    onError: () => { error = 'failed' },
+    onLoadingChange: next => { loading = next },
+  })
+
+  first.resolve(makeSnapshot('open'))
+  assert.equal(await p1, false)
+  assert.equal(data, undefined)
+  assert.equal(error, '')
+  assert.equal(loading, true)
+
+  second.resolve(makeSnapshot('done'))
+  assert.equal(await p2, true)
+  assert.equal(data?.todos[0].status, 'done')
+  assert.equal(error, '')
+  assert.equal(loading, false)
+})
+
+test('P1-1 + P1-2d: preserves last verified snapshot when readTasks receives malformed HTTP 200', async () => {
+  const guard = createLatestRequestGuard()
+  const validSnapshot = makeSnapshot('open')
+  const originalFetch = globalThis.fetch
+  const responses = [
+    new Response(JSON.stringify(validSnapshot), { status: 200, headers: { 'Content-Type': 'application/json' } }),
+    new Response(JSON.stringify({ mode: 'mock', lists: [], todos: 'not-an-array' }), { status: 200, headers: { 'Content-Type': 'application/json' } }),
+  ]
+  let callIndex = 0
+  let data: Snapshot | undefined
+  let error = ''
+  let loading = false
+
+  globalThis.fetch = async () => {
+    const response = responses[callIndex]
+    callIndex += 1
+    return response
+  }
+
+  try {
+    const ok = await runLatestRefresh({
+      guard,
+      load: readTasks,
+      onStart: () => { error = '' },
+      onData: snapshot => { data = snapshot; return true },
+      onError: () => { error = 'unverified' },
+      onLoadingChange: next => { loading = next },
+    })
+    assert.equal(ok, true)
+    assert.deepEqual(data, validSnapshot)
+    assert.equal(error, '')
+    assert.equal(loading, false)
+
+    const failed = await runLatestRefresh({
+      guard,
+      load: readTasks,
+      onStart: () => { error = '' },
+      onData: snapshot => { data = snapshot; return true },
+      onError: () => { error = 'The server response could not be verified.' },
+      onLoadingChange: next => { loading = next },
+    })
+    assert.equal(failed, false)
+    assert.deepEqual(data, validSnapshot)
+    assert.equal(error, 'The server response could not be verified.')
+    assert.equal(loading, false)
+  } finally {
+    globalThis.fetch = originalFetch
+  }
+})
+
+test('P1-2e: disables Reload while loading or saving', () => {
+  assert.equal(isReloadDisabled(false, true), true)
+  assert.equal(isReloadDisabled(true, false), true)
+  assert.equal(isReloadDisabled(true, true), true)
+  assert.equal(isReloadDisabled(false, false), false)
+})
+
+test('P1-3: restoreFocus keeps Cancel/Escape target and falls back to heading when trigger disappears or is disabled', () => {
+  // Cancel or Escape delete: delete trigger stays connected and enabled.
+  const deleteButton = makeFocusable('delete', { isConnected: true, disabled: false })
+  const headingAfterCancel = makeFocusable('h1', { isConnected: true })
+  assert.equal(restoreFocus(deleteButton, headingAfterCancel), deleteButton)
+  assert.equal(deleteButton.focused, 1)
+  assert.equal(headingAfterCancel.focused, 0)
+
+  // Confirm delete (Move to Trash): delete trigger is unmounted.
+  const unmountedDelete = makeFocusable('delete', { isConnected: false, disabled: false })
+  const trashHeading = makeFocusable('h1', { isConnected: true })
+  assert.equal(restoreFocus(unmountedDelete, trashHeading), trashHeading)
+  assert.equal(unmountedDelete.focused, 0)
+  assert.equal(trashHeading.focused, 1)
+
+  // Create submit after saving=false: Add task is enabled.
+  const addTask = makeFocusable('add-task', { isConnected: true, disabled: false })
+  const inboxHeading = makeFocusable('h1', { isConnected: true })
+  assert.equal(restoreFocus(addTask, inboxHeading), addTask)
+  assert.equal(addTask.focused, 1)
+  assert.equal(inboxHeading.focused, 0)
+
+  // Create submit when Add task is disabled (for example, no lists remain).
+  const disabledAddTask = makeFocusable('add-task', { isConnected: true, disabled: true })
+  const emptyHeading = makeFocusable('h1', { isConnected: true })
+  assert.equal(restoreFocus(disabledAddTask, emptyHeading), emptyHeading)
+  assert.equal(disabledAddTask.focused, 0)
+  assert.equal(emptyHeading.focused, 1)
+
+  // Complete via keyboard (Space): checkbox is unmounted after switching view.
+  const unmountedCheckbox = makeFocusable('checkbox', { isConnected: false, disabled: false })
+  const completedHeading = makeFocusable('h1', { isConnected: true })
+  assert.equal(restoreFocus(unmountedCheckbox, completedHeading), completedHeading)
+  assert.equal(unmountedCheckbox.focused, 0)
+  assert.equal(completedHeading.focused, 1)
+
+  // Neither target is focusable.
+  assert.equal(restoreFocus(null, makeFocusable('h1', { isConnected: false })), null)
+})

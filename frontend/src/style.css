@@ -28,6 +28,7 @@ button:hover { filter: brightness(1.16) }
 button:disabled { opacity: .6; cursor: default }
 .primary { background: #0169cc; color: white }
 :focus-visible { outline: 2px solid #79baff; outline-offset: 2px }
+h1:focus:not(:focus-visible) { outline: none }
 [role=status] { min-height: 38px; color: #9dcaff; font-size: 14px; padding-top: 10px }
 [role=alert] { color: #ffb9af; margin: 12px 0 }
 [role=alert] button { display: inline-flex; color: white }
