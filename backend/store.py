@@ -37,11 +37,11 @@ def initialize(path: Path) -> None:
         """)
 
 
-def read_snapshot(path: Path) -> dict:
+def read_snapshot(path: Path, mode: str = "mock") -> dict:
     with connection(path) as db:
         db.execute("BEGIN")
         return {
-            "mode": "mock",
+            "mode": mode,
             "lists": [dict(row) for row in db.execute("SELECT * FROM lists ORDER BY id")],
             "todos": [dict(row) for row in db.execute("SELECT * FROM todos ORDER BY id DESC")],
         }

@@ -1,4 +1,4 @@
-"""Deterministic text demo. Only the server can turn a proposal into a request."""
+"""Command interpreter boundary. Only the server turns an untrusted proposal into an action."""
 from collections.abc import Callable
 import re
 from typing import Any
@@ -8,6 +8,8 @@ from pydantic import TypeAdapter, ValidationError
 
 from . import store
 from .actions import ActionError, Actions
+from .config import ActionMode
+from .providers import CommandProvider
 from .schemas import (
     CommandRequest, CreateProposal, CreateRequest, CreateTodo, SelectionRequest, TaskSelection,
 )
@@ -19,8 +21,38 @@ VERBS = {
     "заверши": "complete_todo", "виконай": "complete_todo", "complete": "complete_todo",
     "видали": "delete_todo", "delete": "delete_todo",
 }
+NATURAL_VERBS = {
+    **VERBS,
+    "додати": "create_todo", "створити": "create_todo", "запиши": "create_todo", "записати": "create_todo",
+    "завершити": "complete_todo", "виконати": "complete_todo", "познач": "complete_todo",
+    "відміть": "complete_todo", "закрий": "complete_todo", "finish": "complete_todo",
+    "mark": "complete_todo", "check": "complete_todo",
+    "видалити": "delete_todo", "прибери": "delete_todo", "прибрати": "delete_todo",
+    "remove": "delete_todo", "trash": "delete_todo",
+}
+POLITE_WORDS = {
+    "please", "pls", "could", "can", "would", "you", "hey", "hi", "listly", "just", "kindly",
+    "будь", "ласка", "можеш", "можете", "привіт", "просто", "мені", "задачу", "завдання", "task", "todo",
+}
 EXPLICIT_ID = re.compile(r"[#№]([1-9][0-9]{0,18})")
+ANY_EXPLICIT_ID = re.compile(r"[#№]([0-9]+)")
 SCHEDULE = re.compile(r"\b(today|tomorrow|сьогодні|завтра|післязавтра)\b|\d+:\d+|\d{4}-\d\d-\d\d", re.I)
+BULK_COMMAND = re.compile(
+    r"(?<!\w)("
+    r"(?:delete|remove|clear|complete|finish|check|mark)\s+(?:all|every|everything|the\s+whole\s+list|entire\s+list|my\s+list|inbox)"
+    r"|(?:clear|empty|wipe)\s+(?:all|list|inbox|tasks|todos|everything)"
+    r"|(?:видали|видалити|прибери|стерти|витри|заверши|завершити|виконай|виконати|відміть|познач|закрий)\s+(?:їх\s+)?(?:всі|усі|все|усе|всіх|усіх|весь\s+список|увесь\s+список|список)"
+    r"|(?:очисти|очисть|очистити|почисти|почисть)(?:\s+(?:все|усе|всі|усі|список|inbox|задачі|завдання))?"
+    r"|(?:all\s+(?:tasks|todos|items)|всі\s+(?:задачі|завдання)|усі\s+(?:задачі|завдання))"
+    r")(?!\w)",
+    re.I,
+)
+COMPOUND_CLAUSE = re.compile(
+    r"(?:\b(?:and|then|та|і|й|а\s+також|потім)\b|,)\s+"
+    r"(?:add|create|complete|finish|delete|remove|додай|створи|заверши|виконай|видали|прибери)\b",
+    re.I,
+)
+EDGE_PUNCT = ".,!?;:\"'()[]{}«»…—–-“”‘’"
 
 ProposeFn = Callable[[str, list[dict]], Any]
 
@@ -29,12 +61,92 @@ def normalize(text: str) -> str:
     return " ".join(unicodedata.normalize("NFC", text).split()).casefold()
 
 
+def _word_tokens(text: str) -> list[str]:
+    tokens = []
+    for raw in normalize(text).split():
+        cleaned = raw.strip(EDGE_PUNCT)
+        if cleaned:
+            tokens.append(cleaned)
+    return tokens
+
+
+def _contains_subsequence(haystack: list[str], needle: list[str]) -> bool:
+    if not needle or len(needle) > len(haystack):
+        return False
+    size = len(needle)
+    return any(haystack[i : i + size] == needle for i in range(len(haystack) - size + 1))
+
+
 def _parse_explicit_id(text: str) -> int | None:
     match = EXPLICIT_ID.fullmatch(text)
     if not match:
         return None
     task_id = int(match[1])
     return task_id if task_id <= MAX_ID else None
+
+
+def _extract_single_explicit_id(text: str) -> tuple[int | None, bool]:
+    """Return (task_id, valid) for #id / №id references anywhere in a live command."""
+    matches = ANY_EXPLICIT_ID.findall(text)
+    if not matches:
+        return None, True
+    if len(matches) > 1:
+        return None, False
+    raw = matches[0]
+    if len(raw) > 19 or raw.startswith("0"):
+        return None, False
+    value = int(raw)
+    if value <= 0 or value > MAX_ID:
+        return None, False
+    return value, True
+
+
+def _has_compound_action(text: str) -> bool:
+    """Reject multi-action utterances while allowing polite prefixes like 'Будь ласка, додай ...'."""
+    for match in COMPOUND_CLAUSE.finditer(text):
+        prefix_tokens = _word_tokens(text[: match.start()])
+        if any(token in NATURAL_VERBS for token in prefix_tokens):
+            return True
+    return False
+
+
+def _leading_intent(text: str) -> str | None:
+    """Detect an unambiguous leading action verb while skipping polite filler words."""
+    for token in _word_tokens(text):
+        if token in POLITE_WORDS:
+            continue
+        return NATURAL_VERBS.get(token)
+    return None
+
+
+def _invoke_provider(provider: CommandProvider | ProposeFn, text: str, candidates: list[dict]) -> Any:
+    if callable(provider):
+        return provider(text, candidates)
+    return provider.propose(text, candidates)
+
+
+def _format_candidates(rows: list[dict]) -> list[dict]:
+    return [{k: row[k] for k in ("id", "title", "version")} for row in rows]
+
+
+def _partial_live_matches(text_tokens: list[str], rows: list[dict], action: str) -> list[dict]:
+    """Find candidate tasks sharing non-filler tokens with the user command for safe clarify."""
+    query_tokens = [
+        tok for tok in text_tokens
+        if tok not in POLITE_WORDS and tok not in NATURAL_VERBS and len(tok) >= 2
+    ]
+    if not query_tokens:
+        return []
+    pool = [r for r in rows if r["status"] == "open"] if action == "complete_todo" else rows
+    matched = []
+    for row in pool:
+        title_tokens = _word_tokens(row["title"])
+        if any(
+            q == t or (len(q) >= 3 and (q in t or t in q))
+            for q in query_tokens for t in title_tokens
+        ):
+            matched.append(row)
+    return matched
 
 
 def propose(text: str, candidates: list[dict]) -> dict:
@@ -53,13 +165,12 @@ def propose(text: str, candidates: list[dict]) -> dict:
     return {"action": action, "id": best["id"]}
 
 
-def handle_command(
-    body: CommandRequest, actions: Actions, provider: ProposeFn | None = None
+def _handle_mock_command(
+    body: CommandRequest,
+    actions: Actions,
+    rows: list[dict],
+    provider: CommandProvider | ProposeFn | None,
 ) -> dict:
-    rows = store.command_candidates(actions.path, body.list_id)
-    if rows is None:
-        raise ActionError(404, "not_found", "The selected list does not exist.")
-
     verb, _, target = " ".join(body.text.split()).partition(" ")
     intent = VERBS.get(verb.casefold())
     clarify = {"kind": "clarify", "candidates": []}
@@ -75,7 +186,11 @@ def handle_command(
     ranked = sorted(rows, key=lambda r: r["status"] == "done") if intent == "complete_todo" else rows
     call_provider = provider or propose
     try:
-        raw = call_provider(f"{verb} {target}", [{"id": r["id"], "title": r["title"]} for r in ranked])
+        raw = _invoke_provider(
+            call_provider,
+            f"{verb} {target}",
+            [{"id": r["id"], "title": r["title"]} for r in ranked],
+        )
     except ActionError:
         raise
     except TimeoutError:
@@ -120,9 +235,129 @@ def handle_command(
             # Only a verified exact repeat may reach the executor as unchanged.
             exact = open_exact or ([selected] if selected in exact else [])
     if len(exact) != 1 or exact[0]["id"] != proposal.id:
-        candidates = [{k: row[k] for k in ("id", "title", "version")} for row in matches]
-        return {"kind": "clarify", "action": intent, "candidates": candidates}
+        return {"kind": "clarify", "action": intent, "candidates": _format_candidates(matches)}
 
     return actions.execute(SelectionRequest(
         list_id=body.list_id, version=selected["version"], proposal=proposal
     ))
+
+
+def _handle_live_command(
+    body: CommandRequest,
+    actions: Actions,
+    rows: list[dict],
+    provider: CommandProvider | ProposeFn | None,
+) -> dict:
+    clarify = {"kind": "clarify", "candidates": []}
+    if len(body.text.splitlines()) > 1 or ";" in body.text:
+        return clarify
+
+    cleaned_text = " ".join(body.text.split())
+    if BULK_COMMAND.search(cleaned_text) or _has_compound_action(cleaned_text):
+        return clarify
+
+    explicit_id, valid_id = _extract_single_explicit_id(cleaned_text)
+    if not valid_id:
+        return clarify
+
+    if provider is None:
+        raise ActionError(503, "unavailable", "Live AI command provider is not configured on the server.")
+
+    # Never send the database, versions, descriptions, deadlines, other lists, or Trash.
+    ranked = sorted(rows, key=lambda r: (r["status"] == "done", r["id"]))
+    minimal_candidates = [{"id": r["id"], "title": r["title"]} for r in ranked]
+    try:
+        raw = _invoke_provider(provider, cleaned_text, minimal_candidates)
+    except ActionError:
+        raise
+    except TimeoutError:
+        raise ActionError(504, "timeout", "Command timed out. Try again.") from None
+    except Exception:
+        raise ActionError(502, "provider_error", "Could not process the command. Try again.") from None
+
+    text_tokens = _word_tokens(cleaned_text)
+    if isinstance(raw, dict) and raw.get("kind") == "clarify" and set(raw) <= {"kind", "action"}:
+        clarify_action = raw.get("action")
+        if clarify_action in ("complete_todo", "delete_todo"):
+            matches = _partial_live_matches(text_tokens, rows, clarify_action)
+            if matches:
+                return {"kind": "clarify", "action": clarify_action, "candidates": _format_candidates(matches)}
+        return clarify
+
+    try:
+        proposal = PROPOSAL.validate_python(raw, strict=True)
+    except ValidationError:
+        raise ActionError(502, "invalid_provider_response", "Invalid command proposal.") from None
+
+    leading = _leading_intent(cleaned_text)
+    if leading is not None and proposal.action != leading:
+        return clarify
+
+    if isinstance(proposal, CreateProposal):
+        if explicit_id is not None or SCHEDULE.search(cleaned_text):
+            return clarify
+        title_tokens = _word_tokens(proposal.title)
+        if not title_tokens or not _contains_subsequence(text_tokens, title_tokens):
+            return clarify
+        return actions.execute(CreateRequest(
+            list_id=body.list_id,
+            proposal=CreateTodo(action="create_todo", title=proposal.title),
+        ))
+
+    selected = next((row for row in rows if row["id"] == proposal.id), None)
+    if selected is None:
+        raise ActionError(404, "not_found", "No such task in this list.")
+
+    current = store.command_candidates(actions.path, body.list_id)
+    if current != rows:
+        raise ActionError(409, "conflict", "The list changed. Check the tasks and try again.")
+
+    if explicit_id is not None:
+        if proposal.id != explicit_id:
+            by_id = [r for r in rows if r["id"] == explicit_id]
+            return {"kind": "clarify", "action": proposal.action, "candidates": _format_candidates(by_id)}
+        return actions.execute(SelectionRequest(
+            list_id=body.list_id, version=selected["version"], proposal=proposal
+        ))
+
+    full_matches = [
+        row for row in rows
+        if _contains_subsequence(text_tokens, _word_tokens(row["title"]))
+    ]
+    if full_matches:
+        best_len = max(len(_word_tokens(row["title"])) for row in full_matches)
+        best_full = [row for row in full_matches if len(_word_tokens(row["title"])) == best_len]
+    else:
+        best_full = []
+
+    if proposal.action == "complete_todo":
+        open_full = [row for row in best_full if row["status"] == "open"]
+        exact = open_full or ([selected] if selected in best_full else [])
+    else:
+        exact = best_full
+
+    if len(exact) != 1 or exact[0]["id"] != proposal.id:
+        matches = (
+            [row for row in best_full if row["status"] == "open"]
+            if proposal.action == "complete_todo" and best_full
+            else (best_full or _partial_live_matches(text_tokens, rows, proposal.action))
+        )
+        return {"kind": "clarify", "action": proposal.action, "candidates": _format_candidates(matches)}
+
+    return actions.execute(SelectionRequest(
+        list_id=body.list_id, version=selected["version"], proposal=proposal
+    ))
+
+
+def handle_command(
+    body: CommandRequest,
+    actions: Actions,
+    provider: CommandProvider | ProposeFn | None = None,
+    mode: ActionMode = "mock",
+) -> dict:
+    rows = store.command_candidates(actions.path, body.list_id)
+    if rows is None:
+        raise ActionError(404, "not_found", "The selected list does not exist.")
+    if mode == "live":
+        return _handle_live_command(body, actions, rows, provider)
+    return _handle_mock_command(body, actions, rows, provider)
