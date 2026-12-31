@@ -19,6 +19,7 @@ export type IconName =
   | 'chevronLeft'
   | 'close'
   | 'mic'
+  | 'stop'
   | 'waveform'
 
 function renderIcon(name: IconName) {
@@ -99,6 +100,8 @@ function renderIcon(name: IconName) {
           <path d="M5.75 11.25a6.25 6.25 0 0 0 12.5 0M12 17.5v3M8.75 20.5h6.5" />
         </>
       )
+    case 'stop':
+      return <rect x="7" y="7" width="10" height="10" rx="2" fill="currentColor" stroke="none" />
     case 'waveform':
       return (
         <path d="M1 10.5v3M4.7 8v8M8.3 4v16M12 9v6M15.7 2v20M19.3 6v12M23 10v4" strokeWidth="2.2" />

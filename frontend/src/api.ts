@@ -19,6 +19,7 @@ export type Snapshot = {
 }
 
 export const DEFAULT_TIMEOUT_MS = 15_000
+export const TRANSCRIBE_TIMEOUT_MS = 30_000
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -78,22 +79,35 @@ async function requestJson(
   init: RequestInit,
   timeoutMs = DEFAULT_TIMEOUT_MS,
   onHttpError?: (response: Response) => never,
+  externalSignal?: AbortSignal,
 ): Promise<Record<string, unknown>> {
+  if (externalSignal?.aborted) {
+    throw new DOMException('Aborted', 'AbortError')
+  }
   const controller = new AbortController()
   let timedOut = false
+  let cancelled = false
   let triggerTimeout = () => {}
-  const deadline = new Promise<never>((_resolve, reject) => {
+  let triggerCancel = () => {}
+  const abortRace = new Promise<never>((_resolve, reject) => {
     triggerTimeout = () => {
       timedOut = true
       controller.abort()
       reject(new TypeError('Request timed out.'))
     }
+    triggerCancel = () => {
+      cancelled = true
+      controller.abort()
+      reject(new DOMException('Aborted', 'AbortError'))
+    }
   })
+  const onExternalAbort = () => triggerCancel()
+  externalSignal?.addEventListener('abort', onExternalAbort, { once: true })
   const timer = setTimeout(triggerTimeout, timeoutMs)
   try {
     const response = await Promise.race([
       fetch(url, { ...init, signal: controller.signal }),
-      deadline,
+      abortRace,
     ])
     if (!response.ok && onHttpError) {
       void response.body?.cancel().catch(() => {})
@@ -101,15 +115,19 @@ async function requestJson(
     }
     return await Promise.race([
       responseBody(response, controller.signal),
-      deadline,
+      abortRace,
     ])
   } catch (err) {
+    if (cancelled) {
+      throw new DOMException('Aborted', 'AbortError')
+    }
     if (timedOut || controller.signal.aborted) {
       throw new TypeError('Request timed out.')
     }
     throw err
   } finally {
     clearTimeout(timer)
+    externalSignal?.removeEventListener('abort', onExternalAbort)
   }
 }
 
@@ -277,4 +295,45 @@ export async function sendCommand(
     }
   }
   throw new TypeError('Unconfirmed command response.')
+}
+
+const AUDIO_EXTENSIONS: Record<string, string> = {
+  'audio/webm': '.webm',
+  'audio/ogg': '.ogg',
+  'audio/wav': '.wav',
+  'audio/x-wav': '.wav',
+  'audio/wave': '.wav',
+  'audio/mp4': '.m4a',
+  'audio/m4a': '.m4a',
+  'audio/x-m4a': '.m4a',
+  'audio/mpeg': '.mp3',
+  'audio/mp3': '.mp3',
+  'audio/flac': '.flac',
+}
+
+function audioFilename(mime: string): string {
+  const base = mime.split(';', 1)[0].trim().toLowerCase()
+  return `recording${AUDIO_EXTENSIONS[base] ?? '.webm'}`
+}
+
+export async function transcribeAudio(
+  audio: Blob,
+  options?: { language?: string; signal?: AbortSignal; timeoutMs?: number },
+): Promise<string> {
+  const form = new FormData()
+  form.append('audio', audio, audioFilename(audio.type))
+  if (options?.language) {
+    form.append('language', options.language)
+  }
+  const result = await requestJson(
+    '/api/transcribe',
+    { method: 'POST', body: form },
+    options?.timeoutMs ?? TRANSCRIBE_TIMEOUT_MS,
+    undefined,
+    options?.signal,
+  )
+  if (!isNonEmptyString(result.text)) {
+    throw new TypeError('Unconfirmed transcription response.')
+  }
+  return result.text.trim()
 }

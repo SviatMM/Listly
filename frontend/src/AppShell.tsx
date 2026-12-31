@@ -5,6 +5,7 @@ import {
   readTasks,
   resolveDelete,
   sendCommand,
+  transcribeAudio,
   type Clarification,
   type Candidate,
   type DeletePreview,
@@ -18,6 +19,15 @@ import { timeError } from './timeInput'
 import { TaskNavigation, TopBar } from './TaskNavigation'
 import { Icon, type IconName } from './icons'
 import { CreateTaskDialog, DeleteConfirmDialog, type TaskDraft } from './TaskDialogs'
+import {
+  MAX_AUDIO_BYTES,
+  MAX_RECORDING_SECONDS,
+  describeMicError,
+  isVoiceSupported,
+  normalizeTranscriptForDraft,
+  pickAudioMimeType,
+  type VoiceState,
+} from './voice'
 import {
   computeSidebarCounts,
   describeCandidate,
@@ -83,7 +93,10 @@ export function AppShell() {
   const [saving, setSaving] = useState(false)
   const [command, setCommand] = useState('')
   const [choices, setChoices] = useState<Clarification>()
+  const [voiceState, setVoiceState] = useState<VoiceState>('idle')
+  const [recordingSeconds, setRecordingSeconds] = useState(0)
   const commandInput = useRef<HTMLInputElement>(null)
+  const stopVoiceButton = useRef<HTMLButtonElement>(null)
   const [notice, setNotice] = useState('')
   const [noticeAction, setNoticeAction] = useState<NoticeAction | null>(null)
   const [error, setError] = useState('')
@@ -98,6 +111,12 @@ export function AppShell() {
 
   const initializedView = useRef(false)
   const refreshGuard = useRef(createLatestRequestGuard())
+  const voiceGuard = useRef(createLatestRequestGuard())
+  const mediaStreamRef = useRef<MediaStream | null>(null)
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null)
+  const voiceAbortRef = useRef<AbortController | null>(null)
+  const voiceTimerRef = useRef<number | null>(null)
+  const voiceListIdRef = useRef<number | null>(null)
   const confirmDialog = useRef<HTMLDialogElement>(null)
   const deleteTrigger = useRef<HTMLButtonElement | null>(null)
   const completeTrigger = useRef<HTMLInputElement | null>(null)
@@ -131,7 +150,80 @@ export function AppShell() {
     setChoices(undefined)
   }
 
+  function stopStreamTracks(stream: MediaStream | null) {
+    if (!stream) return
+    for (const track of stream.getTracks()) {
+      try {
+        track.stop()
+      } catch {
+        // Ignore browser errors when stopping already-ended tracks.
+      }
+    }
+  }
+
+  function clearVoiceTimer() {
+    if (voiceTimerRef.current !== null) {
+      window.clearInterval(voiceTimerRef.current)
+      voiceTimerRef.current = null
+    }
+  }
+
+  function stopVoiceHardware() {
+    clearVoiceTimer()
+    const recorder = mediaRecorderRef.current
+    mediaRecorderRef.current = null
+    if (recorder) {
+      recorder.ondataavailable = null
+      recorder.onstop = null
+      recorder.onerror = null
+      if (recorder.state !== 'inactive') {
+        try {
+          recorder.stop()
+        } catch {
+          // Ignore stop errors if the recorder already stopped.
+        }
+      }
+    }
+    stopStreamTracks(mediaStreamRef.current)
+    mediaStreamRef.current = null
+  }
+
+  function focusCommandLater() {
+    pendingFocus.current = 'command'
+    window.requestAnimationFrame(() => {
+      if (
+        pendingFocus.current === 'command' &&
+        commandInput.current &&
+        !commandInput.current.hidden &&
+        !formDialog.current?.open &&
+        !confirmDialog.current?.open
+      ) {
+        pendingFocus.current = null
+        commandInput.current.focus()
+      }
+    })
+  }
+
+  function cancelVoice(silent = false) {
+    const previousState = voiceState
+    voiceGuard.current.start()
+    voiceListIdRef.current = null
+    voiceAbortRef.current?.abort()
+    voiceAbortRef.current = null
+    stopVoiceHardware()
+    setVoiceState('idle')
+    setRecordingSeconds(0)
+    if (!silent && previousState !== 'idle') {
+      setError('')
+      setNotice(previousState === 'transcribing' ? 'Transcription cancelled.' : 'Recording cancelled.')
+      setNoticeAction(null)
+      focusCommandLater()
+    }
+  }
+
   function selectView(nextView: NavView, highlightId?: number) {
+    if (voiceState !== 'idle') cancelVoice(true)
+    else voiceListIdRef.current = null
     setView(nextView)
     clearNotice()
     setRecent(highlightId)
@@ -189,6 +281,12 @@ export function AppShell() {
 
   useEffect(() => {
     void refresh()
+    return () => {
+      voiceGuard.current.start()
+      voiceAbortRef.current?.abort()
+      voiceAbortRef.current = null
+      stopVoiceHardware()
+    }
   }, [])
 
   useEffect(() => {
@@ -226,13 +324,19 @@ export function AppShell() {
   }, [])
 
   useEffect(() => {
+    if (voiceState === 'recording') {
+      stopVoiceButton.current?.focus()
+    }
+  }, [voiceState])
+
+  useEffect(() => {
     if (!pendingDelete || !confirmDialog.current) return
     confirmDialog.current.showModal()
     cancelButton.current?.focus()
   }, [pendingDelete])
 
   useEffect(() => {
-    if (saving || loading || pendingDelete || formDialog.current?.open || confirmDialog.current?.open) {
+    if (saving || loading || pendingDelete || voiceState !== 'idle' || formDialog.current?.open || confirmDialog.current?.open) {
       return
     }
     const target = pendingFocus.current
@@ -257,9 +361,10 @@ export function AppShell() {
     deleteTrigger.current = null
     completeTrigger.current = null
     restoreFocus(trigger, statusActionRef.current ?? headingRef.current)
-  }, [pendingDelete, saving, loading, view])
+  }, [pendingDelete, saving, loading, view, voiceState])
 
   function openForm() {
+    if (voiceState !== 'idle') cancelVoice(true)
     clearNotice()
     if (!formDialog.current) return
     const currentLists = data?.lists ?? []
@@ -397,9 +502,199 @@ export function AppShell() {
     commandInput.current?.focus()
   }
 
+  async function startVoice() {
+    if (busy || voiceState !== 'idle' || !commandList || pendingDelete) return
+    clearNotice()
+    setError('')
+    if (!isVoiceSupported()) {
+      setError('Voice recording is not supported in this browser. Type your command instead.')
+      focusCommandLater()
+      return
+    }
+
+    const requestId = voiceGuard.current.start()
+    const capturedListId = commandList.id
+    voiceListIdRef.current = capturedListId
+    setVoiceState('requesting')
+    setRecordingSeconds(0)
+    setNotice('Requesting microphone access…')
+
+    let stream: MediaStream
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+    } catch (err) {
+      if (!voiceGuard.current.isLatest(requestId)) return
+      voiceListIdRef.current = null
+      setVoiceState('idle')
+      setNotice('')
+      setError(describeMicError(err))
+      focusCommandLater()
+      return
+    }
+
+    if (!voiceGuard.current.isLatest(requestId)) {
+      stopStreamTracks(stream)
+      return
+    }
+
+    mediaStreamRef.current = stream
+    const preferredMime = pickAudioMimeType(
+      typeof MediaRecorder.isTypeSupported === 'function'
+        ? mime => MediaRecorder.isTypeSupported(mime)
+        : undefined,
+    )
+
+    let recorder: MediaRecorder
+    try {
+      recorder = preferredMime
+        ? new MediaRecorder(stream, { mimeType: preferredMime })
+        : new MediaRecorder(stream)
+    } catch (err) {
+      stopStreamTracks(stream)
+      mediaStreamRef.current = null
+      voiceListIdRef.current = null
+      setVoiceState('idle')
+      setNotice('')
+      setError(describeMicError(err))
+      focusCommandLater()
+      return
+    }
+
+    const chunks: Blob[] = []
+    mediaRecorderRef.current = recorder
+
+    recorder.ondataavailable = event => {
+      if (event.data && event.data.size > 0) {
+        chunks.push(event.data)
+      }
+    }
+
+    recorder.onerror = () => {
+      if (!voiceGuard.current.isLatest(requestId)) return
+      stopVoiceHardware()
+      voiceListIdRef.current = null
+      setVoiceState('idle')
+      setRecordingSeconds(0)
+      setNotice('')
+      setError('Voice recording failed. Try again or type your command.')
+      focusCommandLater()
+    }
+
+    recorder.onstop = () => {
+      clearVoiceTimer()
+      stopStreamTracks(mediaStreamRef.current)
+      mediaStreamRef.current = null
+      mediaRecorderRef.current = null
+      if (!voiceGuard.current.isLatest(requestId)) return
+
+      const blobType = recorder.mimeType || preferredMime || 'audio/webm'
+      const audioBlob = new Blob(chunks, { type: blobType })
+      setRecordingSeconds(0)
+      if (audioBlob.size === 0) {
+        voiceListIdRef.current = null
+        setVoiceState('idle')
+        setNotice('')
+        setError('No speech detected. Try again or type your command.')
+        focusCommandLater()
+        return
+      }
+      if (audioBlob.size > MAX_AUDIO_BYTES) {
+        voiceListIdRef.current = null
+        setVoiceState('idle')
+        setNotice('')
+        setError('Audio clip is too large (max 5 MB). Try a shorter command.')
+        focusCommandLater()
+        return
+      }
+
+      const abortController = new AbortController()
+      voiceAbortRef.current = abortController
+      setVoiceState('transcribing')
+      setNotice('Transcribing audio…')
+
+      void (async () => {
+        try {
+          const transcript = await transcribeAudio(audioBlob, { signal: abortController.signal })
+          if (!voiceGuard.current.isLatest(requestId)) return
+          const cleaned = normalizeTranscriptForDraft(transcript)
+          if (!cleaned) {
+            throw new Error('No speech detected. Try again or type your command.')
+          }
+          setCommand(cleaned)
+          setError('')
+          setNotice('Transcript ready. Review and press Send.')
+          setNoticeAction(null)
+        } catch (err) {
+          if (!voiceGuard.current.isLatest(requestId)) return
+          voiceListIdRef.current = null
+          if (err instanceof DOMException && err.name === 'AbortError') return
+          setNotice('')
+          setError(
+            err instanceof TypeError && err.message === 'Request timed out.'
+              ? 'Speech transcription timed out. Try again or type your command.'
+              : err instanceof Error && err.message.trim()
+                ? err.message.trim()
+                : 'Could not transcribe audio. Try again or type your command.',
+          )
+        } finally {
+          if (voiceAbortRef.current === abortController) {
+            voiceAbortRef.current = null
+          }
+          if (voiceGuard.current.isLatest(requestId)) {
+            setVoiceState('idle')
+            focusCommandLater()
+          }
+        }
+      })()
+    }
+
+    try {
+      recorder.start()
+    } catch (err) {
+      stopVoiceHardware()
+      voiceListIdRef.current = null
+      setVoiceState('idle')
+      setNotice('')
+      setError(describeMicError(err))
+      focusCommandLater()
+      return
+    }
+
+    setVoiceState('recording')
+    setRecordingSeconds(0)
+    setNotice('Listening… Press Stop to transcribe or Escape to cancel.')
+    const startedAt = Date.now()
+    voiceTimerRef.current = window.setInterval(() => {
+      if (!voiceGuard.current.isLatest(requestId)) {
+        clearVoiceTimer()
+        return
+      }
+      const elapsed = Math.floor((Date.now() - startedAt) / 1000)
+      setRecordingSeconds(elapsed)
+      if (elapsed >= MAX_RECORDING_SECONDS) {
+        stopVoice()
+      }
+    }, 500)
+  }
+
+  function stopVoice() {
+    clearVoiceTimer()
+    const recorder = mediaRecorderRef.current
+    if (recorder && recorder.state === 'recording') {
+      try {
+        recorder.stop()
+      } catch {
+        cancelVoice()
+      }
+    }
+  }
+
   async function runCommand(choice?: Candidate) {
-    if (busy || !commandList || !command.trim() || pendingDelete) return
-    const listId = commandList.id
+    if (busy || voiceState !== 'idle' || !commandList || !command.trim() || pendingDelete) return
+    const capturedId = voiceListIdRef.current
+    const targetList = (capturedId !== null ? lists.find(item => item.id === capturedId) : undefined) ?? commandList
+    const listId = targetList.id
+    voiceListIdRef.current = null
     headingRef.current?.scrollIntoView({ block: 'nearest' })
     setSaving(true)
     clearNotice()
@@ -430,7 +725,7 @@ export function AppShell() {
         if (await refresh({ id: result.id, listId, state: 'open' })) {
           setRecent(result.id)
           setNotice('Task created.')
-          setNoticeAction({ label: 'View in ' + commandList.name, targetView: `list:${listId}`, highlightId: result.id })
+          setNoticeAction({ label: 'View in ' + targetList.name, targetView: `list:${listId}`, highlightId: result.id })
           setCommand('')
         }
       } else if (await showCompletion(result.id, listId, result.kind === 'unchanged')) {
@@ -445,6 +740,7 @@ export function AppShell() {
 
   async function complete(task: Todo, checkbox: HTMLInputElement) {
     if (saving || task.status !== 'open' || task.deleted_at) return
+    if (voiceState !== 'idle') cancelVoice(true)
     completeTrigger.current = checkbox
     pendingFocus.current = 'complete'
     setSaving(true)
@@ -465,6 +761,7 @@ export function AppShell() {
 
   async function startDelete(task: Todo, button: HTMLButtonElement) {
     if (saving || task.deleted_at) return
+    if (voiceState !== 'idle') cancelVoice(true)
     commandDeletePending.current = false
     deleteTrigger.current = button
     pendingFocus.current = 'delete'
@@ -569,23 +866,35 @@ export function AppShell() {
   return (
     <div className={collapsed ? 'app collapsed' : 'app'} onKeyDown={event => {
       if (
-        event.key === 'Escape' &&
-        !event.defaultPrevented &&
-        choices?.candidates.length &&
-        !formDialog.current?.open &&
-        !confirmDialog.current?.open
+        event.key !== 'Escape' ||
+        event.defaultPrevented ||
+        formDialog.current?.open ||
+        confirmDialog.current?.open
       ) {
+        return
+      }
+      if (choices?.candidates.length) {
+        event.preventDefault()
         cancelChoices()
+      } else if (voiceState !== 'idle') {
+        event.preventDefault()
+        cancelVoice()
       }
     }}>
       <TopBar collapsed={collapsed} toggle={() => setCollapsed(!collapsed)}>
-        <TaskIsland inputRef={commandInput} text={command} listName={commandList?.name}
+        <TaskIsland inputRef={commandInput} stopButtonRef={stopVoiceButton} text={command} listName={commandList?.name}
           busy={busy} demo={data?.mode === 'mock'}
+          voiceState={voiceState}
+          recordingSeconds={recordingSeconds}
           onEdit={text => {
             setCommand(text)
+            if (!text.trim()) voiceListIdRef.current = null
             if (choices) clearNotice()
           }}
-          onSend={() => void runCommand()} />
+          onSend={() => void runCommand()}
+          onStartVoice={() => void startVoice()}
+          onStopVoice={stopVoice}
+          onCancelVoice={() => cancelVoice()} />
       </TopBar>
       <div className="shell-body">
         <TaskNavigation lists={lists} counts={counts} busy={busy} view={view}

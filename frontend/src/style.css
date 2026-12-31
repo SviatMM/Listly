@@ -182,9 +182,30 @@ button { padding: 0; }
 .command-island input::placeholder { color: var(--ink-2); }
 .command-island input:focus-visible { outline: none; }
 .command-island:focus-within { box-shadow: inset 0 0 0 1px var(--focus-ring); }
+.command-island [hidden] { display: none; }
+.command-island.is-recording { box-shadow: inset 0 0 0 1px var(--danger-border); }
+.island-wave-active { color: var(--danger-ink); }
+.island-voice-status {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  flex: 1;
+  margin-left: 10px;
+  border-left: 1px solid var(--bg-active);
+  padding-left: 12px;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+}
+.island-voice-label { overflow: hidden; text-overflow: ellipsis; }
+.island-voice-timer { color: var(--ink-2); font-variant-numeric: tabular-nums; margin-left: auto; padding-right: 4px; }
+.island-rec-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--danger-ink); flex: none; }
 .command-island button { width: 26px; height: 26px; opacity: 1; }
 .command-island button svg { width: 16px; height: 16px; }
 .command-island button:last-of-type { background: var(--bg-active); border-radius: 50%; }
+.command-island button.island-stop-button { background: var(--danger-surface); color: var(--danger-ink); }
+.command-island button.island-stop-button:enabled:hover { background: var(--danger-border); }
 .demo-badge {
   position: absolute;
   left: calc(100% + 11px);
@@ -930,7 +951,7 @@ h1 { width: fit-content; max-width: 100%; border-radius: 6px; font-size: 34px; l
 @media (max-width: 640px) {
   .topbar { padding: 0 8px; }
   .command-island { left: 48px; transform: none; width: calc(100% - 116px); font-size: 12px; padding-left: 10px; }
-  .command-island input { padding-left: 7px; margin-left: 7px; }
+  .command-island input, .island-voice-status { padding-left: 7px; margin-left: 7px; }
   .command-island button { flex: none; }
   .demo-badge { left: calc(100% + 8px); }
   .workspace { padding: 20px 16px; }
@@ -957,7 +978,7 @@ h1 { width: fit-content; max-width: 100%; border-radius: 6px; font-size: 34px; l
 }
 @media (max-width: 340px) {
   .command-island > svg { display: none; }
-  .command-island input { margin: 0; padding: 0; border: 0; }
+  .command-island input, .island-voice-status { margin: 0; padding: 0; border: 0; }
 }
 @media (max-height: 740px) {
   .app-dialog { overflow: auto; }
