@@ -1,27 +1,55 @@
 from datetime import date
+import re
 from typing import Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+MAX_TITLE_LENGTH = 500
+MAX_DESCRIPTION_LENGTH = 4000
+MAX_COMMAND_LENGTH = 500
+MAX_TOKEN_LENGTH = 128
+
+# Reject C0 controls (except tab/newline handled per field), DEL, zero-width and bidi overrides.
+_FORBIDDEN_TITLE_CHARS = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]")
+_FORBIDDEN_DESC_CHARS = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]")
+_FORBIDDEN_CMD_CHARS = re.compile(r"[\x00-\x08\x0e-\x1f\x7f\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]")
+
+
+def _has_surrogate(value: str) -> bool:
+    return any(0xD800 <= ord(ch) <= 0xDFFF for ch in value)
 
 
 class CreateProposal(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid")
 
     action: Literal["create_todo"]
-    title: str
+    title: str = Field(max_length=MAX_TITLE_LENGTH)
 
     @field_validator("title")
     @classmethod
     def validate_title(cls, value: str) -> str:
-        if not value.strip() or "\x00" in value:
+        if _has_surrogate(value) or _FORBIDDEN_TITLE_CHARS.search(value):
+            raise ValueError("Enter a valid task title.")
+        cleaned = value.strip()
+        if not cleaned:
             raise ValueError("Enter a task title.")
-        return value.strip()
+        return cleaned
 
 
 class CreateTodo(CreateProposal):
-    description: str | None = None
+    description: str | None = Field(None, max_length=MAX_DESCRIPTION_LENGTH)
     due_date: str | None = Field(None, pattern=r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
     due_time: str | None = Field(None, pattern=r"^([01][0-9]|2[0-3]):[0-5][0-9]$")
+
+    @field_validator("description")
+    @classmethod
+    def validate_description(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        if _has_surrogate(value) or _FORBIDDEN_DESC_CHARS.search(value):
+            raise ValueError("Description contains unsupported control characters.")
+        cleaned = value.strip()
+        return cleaned or None
 
     @model_validator(mode="after")
     def validate_deadline(self) -> Self:
@@ -57,12 +85,29 @@ class SelectionRequest(BaseModel):
 class ConfirmationRequest(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid")
 
-    token: str = Field(min_length=1)
+    token: str = Field(min_length=1, max_length=MAX_TOKEN_LENGTH)
     accept: bool
+
+    @field_validator("token")
+    @classmethod
+    def validate_token(cls, value: str) -> str:
+        if _has_surrogate(value) or "\x00" in value:
+            raise ValueError("Invalid confirmation token.")
+        return value
 
 
 class CommandRequest(BaseModel):
-    model_config = ConfigDict(strict=True, extra="forbid", str_strip_whitespace=True)
+    model_config = ConfigDict(strict=True, extra="forbid")
 
-    text: str = Field(min_length=1, max_length=500, pattern=r"^[^\x00]+$")
+    text: str = Field(min_length=1, max_length=MAX_COMMAND_LENGTH)
     list_id: int = Field(gt=0, le=2**63 - 1)
+
+    @field_validator("text")
+    @classmethod
+    def validate_text(cls, value: str) -> str:
+        if _has_surrogate(value) or _FORBIDDEN_CMD_CHARS.search(value):
+            raise ValueError("Command contains unsupported control characters.")
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("Enter a command.")
+        return cleaned

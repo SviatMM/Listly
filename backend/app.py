@@ -8,7 +8,7 @@ from fastapi.responses import JSONResponse
 
 from . import store
 from .actions import ActionError, Actions
-from .commands import handle_command
+from .commands import ProposeFn, handle_command
 from .schemas import CommandRequest
 
 DEFAULT_DB = Path(__file__).resolve().parents[1] / "data" / "todos.sqlite3"
@@ -18,7 +18,7 @@ def error(status: int, code: str, message: str) -> JSONResponse:
     return JSONResponse(status_code=status, content={"code": code, "message": message})
 
 
-def create_app(path: Path) -> FastAPI:
+def create_app(path: Path, propose_fn: ProposeFn | None = None) -> FastAPI:
     actions = Actions(path)
 
     @asynccontextmanager
@@ -44,13 +44,17 @@ def create_app(path: Path) -> FastAPI:
     async def action_error(request: Request, exc: ActionError):
         return error(exc.status, exc.code, str(exc))
 
+    @app.exception_handler(Exception)
+    async def unexpected_error(request: Request, exc: Exception):
+        return error(500, "internal_error", "Could not complete the request.")
+
     @app.get("/api/tasks")
     def tasks():
         return store.read_snapshot(path)
 
     @app.post("/api/commands")
     def commands(body: CommandRequest):
-        return handle_command(body, actions)
+        return handle_command(body, actions, propose_fn)
 
     app.post("/api/actions")(actions.execute)
     app.post("/api/confirmations")(actions.confirm)

@@ -315,6 +315,8 @@ def test_confirmation_validation_and_concurrent_single_use(client):
     preview = client.post("/api/actions", json=select("delete_todo", task_id)).json()
     for payload in (
         {"token": "", "accept": True},
+        {"token": "a" * 129, "accept": True},
+        {"token": "bad\x00token", "accept": True},
         {"token": preview["token"], "accept": "true"},
         {"token": preview["token"], "accept": True, "extra": 1},
         {"token": preview["token"], "accept": 1},

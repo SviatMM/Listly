@@ -1,3 +1,5 @@
+import unicodedata
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -152,3 +154,69 @@ def test_delete_keeps_both_deadlines_and_requires_confirmation(api):
     assert [(c["id"], c["version"]) for c in result["candidates"]] == [(1, 2), (2, 1)]
     assert command(api, "delete #1")["kind"] == "preview"
     assert snapshot(api) == before
+
+
+def test_command_hardening_unicode_multiline_padding_and_huge_id(api):
+    # NFC vs NFD Ukrainian titles must match cleanly without false clarify.
+    command(api, "Додай Їсти суп")
+    nfd_query = "Заверши " + unicodedata.normalize("NFD", "Їсти суп")
+    assert command(api, nfd_query) == {
+        "kind": "applied", "action": "complete_todo", "list_id": 1, "id": 1,
+    }
+
+    before = snapshot(api)
+    # Huge 19-digit ID above int64 max must not be misclassified as 502 provider crash.
+    for text in ("complete #9223372036854775808", "complete #10000000000000000000"):
+        assert command(api, text) == {"kind": "clarify", "candidates": []}
+
+    # All Unicode/ASCII multiline separators return clarify without mutating.
+    for text in ("add A\rB", "add A\r\nB", "add A\u2028B", "add A\u2029B", "add A\x0cB"):
+        assert command(api, text) == {"kind": "clarify", "candidates": []}
+
+    # Raw padded text >500 chars and invisible/control/surrogate chars are rejected with 422.
+    for text in (" " * 600 + "add Padded", "add \u200b", "add \x1b[31mRed", "add Pay\u202erent"):
+        assert command(api, text, 422)["code"] == "invalid_request"
+    surrogate = api.post(
+        "/api/commands",
+        content=b'{"list_id":1,"text":"add \\ud800"}',
+        headers={"Content-Type": "application/json"},
+    )
+    assert surrogate.status_code == 422
+    assert surrogate.json()["code"] == "invalid_request"
+    assert snapshot(api) == before
+
+
+def test_provider_error_boundary_and_unexpected_json_500(tmp_path):
+    def raise_timeout(text, candidates):
+        raise TimeoutError("upstream secret-token timed out")
+
+    def raise_runtime(text, candidates):
+        raise RuntimeError("/private/secret/key failed")
+
+    with TestClient(create_app(tmp_path / "t1.db", propose_fn=raise_timeout), raise_server_exceptions=False) as c1:
+        r1 = c1.post("/api/commands", json={"list_id": 1, "text": "add Tea"})
+        assert r1.status_code == 504
+        assert r1.json() == {"code": "timeout", "message": "Command timed out. Try again."}
+        assert "secret" not in r1.text
+        assert c1.get("/api/tasks").json()["todos"] == []
+
+    with TestClient(create_app(tmp_path / "t2.db", propose_fn=raise_runtime), raise_server_exceptions=False) as c2:
+        r2 = c2.post("/api/commands", json={"list_id": 1, "text": "add Tea"})
+        assert r2.status_code == 502
+        assert r2.json() == {"code": "provider_error", "message": "Could not process the command. Try again."}
+        assert "secret" not in r2.text
+        assert c2.get("/api/tasks").json()["todos"] == []
+
+    # Fallback JSON error handler prevents plain-text 500 leaks on unexpected route errors.
+    app = create_app(tmp_path / "t3.db")
+
+    @app.get("/api/_boom")
+    def _boom():
+        raise RuntimeError("/secret/internal/path")
+
+    with TestClient(app, raise_server_exceptions=False) as c3:
+        r3 = c3.get("/api/_boom")
+        assert r3.status_code == 500
+        assert r3.headers["content-type"].startswith("application/json")
+        assert r3.json() == {"code": "internal_error", "message": "Could not complete the request."}
+        assert "secret" not in r3.text
