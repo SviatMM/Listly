@@ -55,7 +55,9 @@ def handle_command(body: CommandRequest, actions: Actions) -> dict:
         return clarify
 
     # Hold versions locally. The provider sees neither versions nor the database.
-    raw = propose(f"{verb} {target}", [{"id": r["id"], "title": r["title"]} for r in rows])
+    # Prefer open tasks on equal-title ties without exposing status to the mock.
+    ranked = sorted(rows, key=lambda r: r["status"] == "done") if intent == "complete_todo" else rows
+    raw = propose(f"{verb} {target}", [{"id": r["id"], "title": r["title"]} for r in ranked])
     if raw == {"kind": "clarify"}:
         return clarify
     try:
@@ -88,8 +90,14 @@ def handle_command(body: CommandRequest, actions: Actions) -> dict:
         query = normalize(target)
         matches = [r for r in rows if query in normalize(r["title"])]
         exact = [r for r in matches if query == normalize(r["title"])]
+        if intent == "complete_todo":
+            matches = [r for r in matches if r["status"] == "open"]
+            open_exact = [r for r in exact if r["status"] == "open"]
+            # Only a verified exact repeat may reach the executor as unchanged.
+            exact = open_exact or ([selected] if selected in exact else [])
     if len(exact) != 1 or exact[0]["id"] != proposal.id:
-        return {"kind": "clarify", "action": intent, "candidates": matches}
+        candidates = [{k: row[k] for k in ("id", "title", "version")} for row in matches]
+        return {"kind": "clarify", "action": intent, "candidates": candidates}
 
     return actions.execute(SelectionRequest(
         list_id=body.list_id, version=selected["version"], proposal=proposal

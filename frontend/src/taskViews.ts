@@ -185,6 +185,17 @@ export function formatDisplayTime(dueTime: string): string {
   return `${hour12}:${minute} ${period}`
 }
 
+export function describeCandidate(task: Todo, listName: string, todayIso: string): string {
+  return [
+    '#' + task.id + ' ' + task.title,
+    task.description,
+    listName,
+    task.due_date ? formatShortDate(task.due_date, todayIso) : 'No due date',
+    task.due_time && formatDisplayTime(task.due_time),
+    task.status === 'done' ? 'Completed' : 'Open',
+  ].filter(Boolean).join(' · ')
+}
+
 export function isOverdue(task: Todo, todayIso: string): boolean {
   return isActiveOpen(task) && task.due_date !== null && task.due_date < todayIso
 }

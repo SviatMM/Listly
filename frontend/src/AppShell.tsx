@@ -20,6 +20,7 @@ import { getListIcon, Icon, type IconName } from './icons'
 import { CreateTaskDialog, DeleteConfirmDialog, type TaskDraft } from './TaskDialogs'
 import {
   computeSidebarCounts,
+  describeCandidate,
   formatHeaderDate,
   getListViewId,
   getLocalIsoDate,
@@ -371,6 +372,16 @@ export function AppShell() {
     setNoticeAction({ label: 'View in Completed', targetView: 'completed', highlightId: id })
   }
 
+  function currentCandidate(choice: Candidate) {
+    return todos.find(task => task.id === choice.id && task.list_id === commandList?.id &&
+      task.version === choice.version && task.title === choice.title && !task.deleted_at)
+  }
+
+  function cancelChoices() {
+    clearNotice()
+    commandInput.current?.focus()
+  }
+
   async function runCommand(choice?: Candidate) {
     if (busy || !commandList || !command.trim() || pendingDelete) return
     const listId = commandList.id
@@ -380,10 +391,7 @@ export function AppShell() {
     setError('')
     pendingFocus.current = 'command'
     try {
-      if (choice && (!choices?.action || !todos.some(task =>
-        task.id === choice.id && task.list_id === listId && task.version === choice.version &&
-        task.title === choice.title && !task.deleted_at
-      ))) {
+      if (choice && (!choices?.action || !currentCandidate(choice))) {
         throw new Error('The list changed. Check the tasks and send the command again.')
       }
       const result = choice && choices?.action
@@ -557,7 +565,9 @@ export function AppShell() {
   }
 
   return (
-    <div className={collapsed ? 'app collapsed' : 'app'}>
+    <div className={collapsed ? 'app collapsed' : 'app'} onKeyDown={event => {
+      if (event.key === 'Escape' && choices?.candidates.length) cancelChoices()
+    }}>
       <TopBar collapsed={collapsed} toggle={() => setCollapsed(!collapsed)}>
         <TaskIsland inputRef={commandInput} text={command} listName={commandList?.name}
           busy={busy} demo={data?.mode === 'mock'}
@@ -622,13 +632,14 @@ export function AppShell() {
             {choices && choices.candidates.length > 0 && (
               <div className="command-choices" role="group" aria-label="Choose a task">
                 {choices.candidates.map(candidate => {
-                  const description = todos.find(task => task.id === candidate.id)?.description
+                  const task = currentCandidate(candidate)
+                  if (!task || !commandList) return <span key={candidate.id}>Task changed. Reload the list.</span>
                   return <button type="button" key={candidate.id} className="status-action" disabled={busy}
                     onClick={() => void runCommand(candidate)}>
-                    {choices.action === 'delete_todo' ? 'Move to Trash' : 'Complete'} · #{candidate.id} {candidate.title}
-                    {description && ' · ' + description}
+                    {choices.action === 'delete_todo' ? 'Move to Trash' : 'Complete'} · {describeCandidate(task, commandList.name, todayIso)}
                   </button>
                 })}
+                <button type="button" className="status-action" onClick={cancelChoices}>Cancel</button>
               </div>
             )}
 

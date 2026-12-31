@@ -4,6 +4,7 @@ import type { TaskList, Todo } from '../src/api.ts'
 import {
   addDaysIso,
   computeSidebarCounts,
+  describeCandidate,
   formatDisplayTime,
   formatHeaderDate,
   formatShortDate,
@@ -228,4 +229,11 @@ describe('task selectors and counts', () => {
     assert.equal(viewIncludesTask(todos[10], 'list:1', todayIso), false)
     assert.equal(viewIncludesTask(todos[14], 'upcoming', todayIso), false)
   })
+})
+
+it('labels same-title candidates with their list, distinct deadlines and completion status', () => {
+  const first = makeTodo({ id: 1, title: 'Tea', due_date: '2027-01-12', due_time: '14:23', status: 'done' })
+  const second = makeTodo({ id: 2, title: 'Tea', due_date: '2027-01-13', due_time: '15:37' })
+  assert.equal(describeCandidate(first, 'Inbox', '2027-01-01'), '#1 Tea · Inbox · Jan 12 · 2:23 PM · Completed')
+  assert.equal(describeCandidate(second, 'Inbox', '2027-01-01'), '#2 Tea · Inbox · Jan 13 · 3:37 PM · Open')
 })

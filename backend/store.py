@@ -112,6 +112,6 @@ def command_candidates(path: Path, list_id: int) -> list[dict] | None:
         if not db.execute("SELECT 1 FROM lists WHERE id = ?", (list_id,)).fetchone():
             return None
         return [dict(row) for row in db.execute(
-            "SELECT id, title, version FROM todos WHERE list_id = ? "
+            "SELECT id, title, version, status FROM todos WHERE list_id = ? "
             "AND deleted_at IS NULL ORDER BY id", (list_id,)
         )]

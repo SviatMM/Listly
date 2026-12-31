@@ -115,3 +115,40 @@ def test_request_boundary_and_unsupported_text(api):
     for text in ("yes", "видали", "add Tea tomorrow", "add Tea and delete #2", "add Tea; add Milk"):
         assert command(api, text) == {"kind": "clarify", "candidates": []}
     assert not snapshot(api)["todos"]
+
+
+def test_completion_distinguishes_open_duplicates_and_finished_retries(api):
+    command(api, "add Report")
+    command(api, "complete #1")
+    command(api, "add Report")
+    command(api, "add Report")
+    before = snapshot(api)
+    for text in ("complete Report", "complete Rep"):
+        choices = command(api, text)
+        assert choices["kind"] == "clarify"
+        assert [row["id"] for row in choices["candidates"]] == [2, 3]
+    assert snapshot(api) == before
+    command(api, "complete #2")
+    assert command(api, "complete #1") == {"kind": "unchanged", "id": 1}
+    assert command(api, "complete Report") == {
+        "kind": "applied", "action": "complete_todo", "list_id": 1, "id": 3,
+    }
+    finished = snapshot(api)
+    assert command(api, "complete Report")["kind"] == "unchanged"
+    assert command(api, "complete Rep")["candidates"] == []
+    assert snapshot(api) == finished
+
+
+def test_delete_keeps_both_deadlines_and_requires_confirmation(api):
+    for day, time in [("2027-01-12", "14:23"), ("2027-01-13", "15:37")]:
+        response = api.post("/api/actions", json={"list_id": 1, "proposal": {
+            "action": "create_todo", "title": "Tea", "due_date": day, "due_time": time,
+        }})
+        assert response.status_code == 200
+    command(api, "complete #1")
+    before = snapshot(api)
+    result = command(api, "delete Tea")
+    assert result["kind"] == "clarify"
+    assert [(c["id"], c["version"]) for c in result["candidates"]] == [(1, 2), (2, 1)]
+    assert command(api, "delete #1")["kind"] == "preview"
+    assert snapshot(api) == before
