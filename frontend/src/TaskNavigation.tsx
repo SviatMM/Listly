@@ -23,6 +23,12 @@ export function TopBar({ children, collapsed, toggle }: {
           aria-controls="sidebar" onClick={toggle}>
           <Icon name="panel" size={21} />
         </button>
+        <span className="app-brand" role="img" aria-label="Listly">
+          <svg viewBox="0 0 34 24" aria-hidden="true"><path
+            d="M5 4v11c0 2.8 1.8 4 4 4h1.4c2.6 0 2.6-4 4.6-4s2.1 5 4.2 5 2.2-3.3 4.1-3.3 2.1 2 4.1 2H30" fill="none" stroke="currentColor" strokeWidth="3.5"
+            strokeLinecap="round" strokeLinejoin="round" /></svg>
+          <span aria-hidden="true">istly</span>
+        </span>
       </div>
       {children}
       <div className="window-tools">
