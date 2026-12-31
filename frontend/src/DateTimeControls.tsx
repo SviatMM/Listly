@@ -1,11 +1,11 @@
-import { useEffect, useRef, useState, type RefObject } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import type { TaskList } from './api'
 import { getListIcon, Icon } from './icons'
 import { addDaysIso, formatDisplayTime, formatShortDate, parseIsoDateParts } from './taskViews'
 
 const WEEKDAYS = ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'] as const
 const TIME_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/
-const TIME_PRESETS = ['09:00', '12:00', '15:30', '18:00']
+const DEFAULT_TIME = '09:00'
 
 const MONTH_FORMATTER = new Intl.DateTimeFormat('en-US', {
   month: 'long',
@@ -339,6 +339,62 @@ export function DatePickerRow({
   )
 }
 
+function TimeWheel({ label, value, max, onChange }: {
+  label: string
+  value: number
+  max: number
+  onChange: (next: number) => void
+}) {
+  const wheel = useRef<HTMLDivElement>(null)
+
+  useLayoutEffect(() => {
+    const node = wheel.current!
+    const step = node.firstElementChild!.clientHeight
+    // Align keyboard and typed changes without interrupting touch momentum.
+    if (Math.round(node.scrollTop / step) !== value) node.scrollTop = value * step
+  }, [value])
+
+  function select(next: number) {
+    onChange(Math.min(max, Math.max(0, next)))
+  }
+
+  return (
+    <div
+      className="time-wheel"
+      ref={wheel}
+      role="spinbutton"
+      tabIndex={0}
+      aria-label={label}
+      aria-valuemin={0}
+      aria-valuemax={max}
+      aria-valuenow={value}
+      aria-valuetext={pad2(value)}
+      onScroll={event => {
+        const node = event.currentTarget
+        const next = Math.round(node.scrollTop / node.firstElementChild!.clientHeight)
+        if (next !== value) select(next)
+      }}
+      onKeyDown={event => {
+        switch (event.key) {
+          case 'ArrowUp': select(value + 1); break
+          case 'ArrowDown': select(value - 1); break
+          case 'Home': select(0); break
+          case 'End': select(max); break
+          default: return
+        }
+        event.preventDefault()
+      }}
+    >
+      {Array.from({ length: max + 1 }, (_, n) => (
+        <span key={n} aria-hidden="true" className={value === n ? 'selected' : undefined}
+          onClick={() => select(n)}>
+          {pad2(n)}
+        </span>
+      ))}
+    </div>
+  )
+}
+
 export function TimePickerRow({
   value,
   hasDate,
@@ -351,7 +407,9 @@ export function TimePickerRow({
   onChange: (time: string) => void
 }) {
   const [open, setOpen] = useState(false)
-  const [draftTime, setDraftTime] = useState(value)
+  const [draftTime, setDraftTime] = useState(value || DEFAULT_TIME)
+  const [typed, setTyped] = useState<string | null>(null)
+  const [hour, minute] = draftTime.split(':').map(Number)
   const [draftError, setDraftError] = useState('')
   const wrapRef = useRef<HTMLDivElement>(null)
   const triggerRef = useRef<HTMLButtonElement>(null)
@@ -360,7 +418,8 @@ export function TimePickerRow({
 
   function toggleOpen() {
     if (!open) {
-      setDraftTime(value)
+      setDraftTime(value || DEFAULT_TIME)
+      setTyped(null)
       setDraftError('')
     }
     setOpen(prev => !prev)
@@ -368,18 +427,28 @@ export function TimePickerRow({
 
   function selectAndClose(nextTime: string) {
     onChange(nextTime)
-    setDraftTime(nextTime)
     setDraftError('')
     setOpen(false)
     triggerRef.current?.focus()
   }
 
+  function changeWheel(part: number, next: number) {
+    setTyped(null)
+    setDraftError('')
+    setDraftTime(previous => {
+      const parts = previous.split(':')
+      parts[part] = pad2(next)
+      return parts.join(':')
+    })
+  }
+
   function applyDraft() {
-    if (!TIME_PATTERN.test(draftTime)) {
+    const time = typed ?? draftTime
+    if (!TIME_PATTERN.test(time)) {
       setDraftError('Enter HH:MM from 00:00 to 23:59.')
       return
     }
-    selectAndClose(draftTime)
+    selectAndClose(time)
   }
 
   return (
@@ -418,20 +487,25 @@ export function TimePickerRow({
           {!hasDate && (
             <p className="picker-hint">Set a due date before saving a time.</p>
           )}
+          <div className="time-wheels">
+            <TimeWheel label="Hour" value={hour} max={23} onChange={next => changeWheel(0, next)} />
+            <span aria-hidden="true">:</span>
+            <TimeWheel label="Minute" value={minute} max={59} onChange={next => changeWheel(1, next)} />
+          </div>
           <div className="time-manual">
             <input
-              autoFocus
               type="text"
               inputMode="numeric"
               placeholder="HH:MM"
               aria-label="Exact time (HH:MM)"
               aria-invalid={!!draftError}
               aria-describedby={draftError ? 'time-error' : undefined}
-              value={draftTime}
+              value={typed ?? draftTime}
               onFocus={event => event.currentTarget.select()}
               onChange={event => {
-                const next = event.target.value
-                setDraftTime(next.replace(/^(\d{2})(\d{1,2})$/, '$1:$2'))
+                const next = event.target.value.replace(/^(\d{2})(\d{1,2})$/, '$1:$2')
+                setTyped(next)
+                if (TIME_PATTERN.test(next)) setDraftTime(next)
                 setDraftError('')
               }}
               onKeyDown={event => {
@@ -449,18 +523,6 @@ export function TimePickerRow({
             </button>
           </div>
           {draftError && <p id="time-error" role="alert">{draftError}</p>}
-          <div className="picker-presets">
-            {TIME_PRESETS.map(time => (
-              <button
-                key={time}
-                type="button"
-                className={`picker-preset${value === time ? ' is-active' : ''}`}
-                onClick={() => selectAndClose(time)}
-              >
-                {time}
-              </button>
-            ))}
-          </div>
         </div>
       )}
     </div>
