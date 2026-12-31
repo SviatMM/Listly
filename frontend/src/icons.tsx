@@ -1,0 +1,140 @@
+export type IconName =
+  | 'tasks'
+  | 'calendar'
+  | 'settings'
+  | 'all'
+  | 'today'
+  | 'upcoming'
+  | 'inbox'
+  | 'folder'
+  | 'checkCircle'
+  | 'check'
+  | 'trash'
+  | 'plus'
+  | 'clock'
+  | 'chevronDown'
+  | 'chevronRight'
+  | 'chevronLeft'
+  | 'close'
+  | 'mic'
+  | 'waveform'
+
+function renderIcon(name: IconName) {
+  switch (name) {
+    case 'tasks':
+      return <path d="M4 7l2 2 3.5-4M12.5 7H20M4 16.5l2 2 3.5-4M12.5 16.5H20" />
+    case 'calendar':
+      return (
+        <>
+          <rect x="3.5" y="5" width="17" height="15.5" rx="3" />
+          <path d="M8 3v4M16 3v4M3.5 10h17" />
+        </>
+      )
+    case 'settings':
+      return (
+        <>
+          <circle cx="12" cy="12" r="3" />
+          <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+        </>
+      )
+    case 'all':
+      return (
+        <path d="M12 4L4 8.2 12 12.4l8-4.2L12 4zM4 12.2L12 16.4l8-4.2M4 16.2L12 20.4l8-4.2" />
+      )
+    case 'today':
+      return (
+        <>
+          <rect x="3.5" y="5" width="17" height="15.5" rx="3" />
+          <path d="M8 3v4M16 3v4M3.5 10h17" />
+          <circle cx="12" cy="15.25" r="2" />
+        </>
+      )
+    case 'upcoming':
+      return (
+        <>
+          <rect x="3.5" y="5" width="17" height="15.5" rx="3" />
+          <path d="M8 3v4M16 3v4M3.5 10h17M9.25 15.25h5.5M12.75 13l2.25 2.25-2.25 2.25" />
+        </>
+      )
+    case 'inbox':
+      return (
+        <>
+          <path d="M4 13.5l2.1-7A2.5 2.5 0 0 1 8.5 4.75h7a2.5 2.5 0 0 1 2.4 1.75l2.1 7v4.25A2.5 2.5 0 0 1 17.5 20.25h-11A2.5 2.5 0 0 1 4 17.75z" />
+          <path d="M4 13.5h4.2l1.3 2.25h5l1.3-2.25H20" />
+        </>
+      )
+    case 'folder':
+      return (
+        <path d="M3.5 7.75A2.75 2.75 0 0 1 6.25 5h2.9a2 2 0 0 1 1.6.8l.9 1.2a2 2 0 0 0 1.6.8h4.5a2.75 2.75 0 0 1 2.75 2.75v6.7A2.75 2.75 0 0 1 17.75 20H6.25a2.75 2.75 0 0 1-2.75-2.75z" />
+      )
+    case 'checkCircle':
+      return (
+        <>
+          <circle cx="12" cy="12" r="8.5" />
+          <path d="M8.5 12.25l2.35 2.35 4.65-5.1" />
+        </>
+      )
+    case 'check':
+      return <path d="M5.5 12.5l4.25 4.25L18.5 7.5" />
+    case 'trash':
+      return (
+        <path d="M4.5 6.5h15M9 6.5V4.75A1.75 1.75 0 0 1 10.75 3h2.5A1.75 1.75 0 0 1 15 4.75V6.5M6.5 6.5l.75 12a2 2 0 0 0 2 1.85h5.5a2 2 0 0 0 2-1.85l.75-12M10 11v5M14 11v5" />
+      )
+    case 'plus':
+      return <path d="M12 5v14M5 12h14" />
+    case 'clock':
+      return (
+        <>
+          <circle cx="12" cy="12" r="8.5" />
+          <path d="M12 7.5V12l3 2" />
+        </>
+      )
+    case 'chevronDown':
+      return <path d="M6.5 9.5L12 15l5.5-5.5" />
+    case 'chevronRight':
+      return <path d="M9.5 6.5L15 12l-5.5 5.5" />
+    case 'chevronLeft':
+      return <path d="M14.5 6.5L9 12l5.5 5.5" />
+    case 'close':
+      return <path d="M6.5 6.5l11 11M17.5 6.5l-11 11" />
+    case 'mic':
+      return (
+        <>
+          <rect x="9" y="3.5" width="6" height="11" rx="3" />
+          <path d="M5.75 11.25a6.25 6.25 0 0 0 12.5 0M12 17.5v3M8.75 20.5h6.5" />
+        </>
+      )
+    case 'waveform':
+      return (
+        <path d="M3 10.5v3M6 7.5v9M9 4.5v15M12 8.5v7M15 5.5v13M18 8v8M21 10.5v3" />
+      )
+  }
+}
+
+export function Icon({
+  name,
+  size = 18,
+  className,
+}: {
+  name: IconName
+  size?: number
+  className?: string
+}) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      width={size}
+      height={size}
+      className={className}
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={name === 'check' ? 2.4 : 1.75}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      focusable="false"
+    >
+      {renderIcon(name)}
+    </svg>
+  )
+}
