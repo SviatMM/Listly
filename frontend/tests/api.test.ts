@@ -86,6 +86,21 @@ describe('readTasks', () => {
     assert.deepEqual(await readTasks(), snapshot)
   })
 
+  for (const due_date of ['2026-02-31', '2026-02-29', '1900-02-29', '2026-04-31', '2026-13-01', '0000-01-01']) {
+    it(`rejects impossible due_date ${due_date} in a successful response`, async () => {
+      const todos = [baseTodo, { ...baseTodo, id: 2, due_date }]
+      globalThis.fetch = async () => jsonResponse({ mode: 'mock', lists: [baseList], todos })
+      await assert.rejects(readTasks, TypeError)
+    })
+  }
+
+  it('keeps valid leap days and the backend calendar boundaries unchanged', async () => {
+    const dates = ['0001-01-01', '2000-02-29', '2028-02-29', '9999-12-31']
+    const todos = dates.map((due_date, i) => ({ ...baseTodo, id: i + 1, due_date }))
+    globalThis.fetch = async () => jsonResponse({ mode: 'mock', lists: [baseList], todos })
+    assert.deepEqual((await readTasks()).todos, todos)
+  })
+
   const invalidPayloads: Array<[string, unknown]> = [
     ['empty object', {}],
     ['invalid mode', { mode: 'invalid', lists: [], todos: [] }],
