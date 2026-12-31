@@ -1,0 +1,59 @@
+import sqlite3
+from contextlib import closing, contextmanager
+from pathlib import Path
+
+
+@contextmanager
+def connection(path: Path):
+    with closing(sqlite3.connect(path)) as db:
+        db.row_factory = sqlite3.Row
+        db.execute("PRAGMA foreign_keys = ON")
+        with db:
+            yield db
+
+
+def initialize(path: Path) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with connection(path) as db:
+        db.executescript("""
+            CREATE TABLE IF NOT EXISTS lists (
+                id INTEGER PRIMARY KEY,
+                name TEXT NOT NULL CHECK (length(trim(name)) > 0)
+            );
+            CREATE TABLE IF NOT EXISTS todos (
+                id INTEGER PRIMARY KEY,
+                list_id INTEGER NOT NULL REFERENCES lists(id),
+                title TEXT NOT NULL CHECK (length(trim(title)) > 0),
+                description TEXT,
+                status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'done')),
+                due_date TEXT,
+                due_time TEXT CHECK (due_time IS NULL OR due_date IS NOT NULL),
+                deleted_at TEXT,
+                version INTEGER NOT NULL DEFAULT 1 CHECK (version >= 1)
+            );
+            INSERT INTO lists (name)
+            SELECT 'Inbox' WHERE NOT EXISTS (SELECT 1 FROM lists);
+        """)
+
+
+def read_snapshot(path: Path) -> dict:
+    with connection(path) as db:
+        db.execute("BEGIN")
+        return {
+            "mode": "mock",
+            "lists": [dict(row) for row in db.execute("SELECT * FROM lists ORDER BY id")],
+            "todos": [dict(row) for row in db.execute("SELECT * FROM todos ORDER BY id DESC")],
+        }
+
+
+def create_todo(
+    path: Path, list_id: int, title: str, description: str | None,
+    due_date: str | None, due_time: str | None,
+) -> int | None:
+    with connection(path) as db:
+        cursor = db.execute(
+            """INSERT INTO todos (list_id, title, description, due_date, due_time)
+               SELECT id, ?, ?, ?, ? FROM lists WHERE id = ?""",
+            (title, description, due_date, due_time, list_id),
+        )
+        return cursor.lastrowid if cursor.rowcount == 1 else None
