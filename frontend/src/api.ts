@@ -18,6 +18,8 @@ export type Snapshot = {
   todos: Todo[]
 }
 
+export const DEFAULT_TIMEOUT_MS = 15_000
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
 }
@@ -26,13 +28,16 @@ function isPositiveInt(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 1
 }
 
+function isNonEmptyString(value: unknown): value is string {
+  return typeof value === 'string' && value.trim().length > 0
+}
+
 function isNullableString(value: unknown): value is string | null {
   return value === null || typeof value === 'string'
 }
 
 function isTaskList(value: unknown): value is TaskList {
-  return isRecord(value) && isPositiveInt(value.id) &&
-    typeof value.name === 'string' && value.name.trim().length > 0
+  return isRecord(value) && isPositiveInt(value.id) && isNonEmptyString(value.name)
 }
 
 function isCalendarDate(value: unknown): value is string {
@@ -49,11 +54,10 @@ function isTodo(value: unknown): value is Todo {
   const validDueDate = value.due_date === null || isCalendarDate(value.due_date)
   const validDueTime = value.due_time === null ||
     (value.due_date !== null && typeof value.due_time === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(value.due_time))
-  const validDeletedAt = value.deleted_at === null ||
-    (typeof value.deleted_at === 'string' && value.deleted_at.trim().length > 0)
+  const validDeletedAt = value.deleted_at === null || isNonEmptyString(value.deleted_at)
   return isPositiveInt(value.id) &&
     isPositiveInt(value.list_id) &&
-    typeof value.title === 'string' && value.title.trim().length > 0 &&
+    isNonEmptyString(value.title) &&
     isNullableString(value.description) &&
     (value.status === 'open' || value.status === 'done') &&
     validDueDate &&
@@ -69,8 +73,27 @@ function isSnapshot(value: unknown): value is Snapshot {
     Array.isArray(value.todos) && value.todos.every(isTodo)
 }
 
-export async function readTasks(): Promise<Snapshot> {
-  const response = await fetch('/api/tasks', { cache: 'no-store' })
+async function fetchWithTimeout(
+  url: string,
+  init: RequestInit,
+  timeoutMs = DEFAULT_TIMEOUT_MS,
+): Promise<Response> {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), timeoutMs)
+  try {
+    return await fetch(url, { ...init, signal: controller.signal })
+  } catch (err) {
+    if (controller.signal.aborted) {
+      throw new TypeError('Request timed out.')
+    }
+    throw err
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+export async function readTasks(timeoutMs = DEFAULT_TIMEOUT_MS): Promise<Snapshot> {
+  const response = await fetchWithTimeout('/api/tasks', { cache: 'no-store' }, timeoutMs)
   if (!response.ok) throw new Error('Could not load tasks.')
   const result = await responseBody(response)
   if (!isSnapshot(result)) throw new TypeError('Unconfirmed task list response.')
@@ -87,25 +110,41 @@ export type Cancelled = { kind: 'cancelled' }
 
 async function responseBody(response: Response): Promise<Record<string, unknown>> {
   let result: unknown
-  try { result = await response.json() } catch { throw new TypeError('Unconfirmed server response.') }
-  if (!result || typeof result !== 'object' || Array.isArray(result)) {
+  try {
+    result = await response.json()
+  } catch {
+    if (!response.ok) {
+      throw new TypeError(`Request failed (${response.status}).`)
+    }
+    throw new TypeError('Unconfirmed server response.')
+  }
+  if (!isRecord(result)) {
+    if (!response.ok) {
+      throw new TypeError(`Request failed (${response.status}).`)
+    }
     throw new TypeError('Unconfirmed server response.')
   }
   if (!response.ok) {
-    const message = (result as Record<string, unknown>).message
-    throw new Error(typeof message === 'string' ? message : `Request failed (${response.status}).`)
+    const message = isNonEmptyString(result.message)
+      ? result.message.trim()
+      : `Request failed (${response.status}).`
+    throw new Error(message)
   }
-  return result as Record<string, unknown>
+  return result
 }
 
-export async function createTask(listId: number, fields: Fields): Promise<AppliedCreate> {
-  const response = await fetch('/api/actions', {
+export async function createTask(
+  listId: number,
+  fields: Fields,
+  timeoutMs = DEFAULT_TIMEOUT_MS,
+): Promise<AppliedCreate> {
+  const response = await fetchWithTimeout('/api/actions', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ list_id: listId, proposal: { action: 'create_todo', ...fields } }),
-  })
+  }, timeoutMs)
   const result = await responseBody(response)
-  if (result?.kind !== 'applied' || result.action !== 'create_todo' ||
+  if (result.kind !== 'applied' || result.action !== 'create_todo' ||
       result.list_id !== listId || !isPositiveInt(result.id)) {
     throw new TypeError('Unconfirmed create response.')
   }
@@ -113,36 +152,51 @@ export async function createTask(listId: number, fields: Fields): Promise<Applie
 }
 
 export async function applyTaskAction(
-  listId: number, version: number, action: TaskAction, id: number,
+  listId: number,
+  version: number,
+  action: TaskAction,
+  id: number,
+  timeoutMs = DEFAULT_TIMEOUT_MS,
 ): Promise<AppliedTask | UnchangedTask | DeletePreview> {
-  const response = await fetch('/api/actions', {
+  const response = await fetchWithTimeout('/api/actions', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ list_id: listId, version, proposal: { action, id } }),
-  })
+  }, timeoutMs)
   const result = await responseBody(response)
   if (action === 'complete_todo') {
     if (result.kind === 'applied' && result.action === action && result.list_id === listId && result.id === id) {
       return result as AppliedTask
     }
-    if (result.kind === 'unchanged' && result.id === id) return result as UnchangedTask
+    if (result.kind === 'unchanged' && result.id === id &&
+        (result.action === undefined || result.action === 'complete_todo') &&
+        (result.list_id === undefined || result.list_id === listId)) {
+      return result as UnchangedTask
+    }
   } else if (result.kind === 'preview' && result.list_id === listId && result.id === id &&
-      typeof result.token === 'string' && result.token.length > 0 && typeof result.title === 'string') {
+      (result.action === undefined || result.action === 'delete_todo') &&
+      isNonEmptyString(result.token) && isNonEmptyString(result.title)) {
     return result as DeletePreview
   }
   throw new TypeError('Unconfirmed task action response.')
 }
 
-export async function resolveDelete(token: string, accept: boolean): Promise<AppliedTask | Cancelled> {
-  const response = await fetch('/api/confirmations', {
+export async function resolveDelete(
+  token: string,
+  accept: boolean,
+  timeoutMs = DEFAULT_TIMEOUT_MS,
+): Promise<AppliedTask | Cancelled> {
+  const response = await fetchWithTimeout('/api/confirmations', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ token, accept }),
-  })
+  }, timeoutMs)
   const result = await responseBody(response)
   if (!accept && result.kind === 'cancelled') return result as Cancelled
   if (accept && result.kind === 'applied' && result.action === 'delete_todo' &&
-      Number.isSafeInteger(result.id) && Number.isSafeInteger(result.list_id)) return result as AppliedTask
+      isPositiveInt(result.id) && isPositiveInt(result.list_id)) {
+    return result as AppliedTask
+  }
   throw new TypeError('Unconfirmed delete confirmation response.')
 }
 
@@ -150,27 +204,53 @@ export type Candidate = Pick<Todo, 'id' | 'title' | 'version'>
 export type Clarification = { kind: 'clarify'; action?: TaskAction; candidates: Candidate[] }
 type CommandResult = AppliedCreate | AppliedTask | UnchangedTask | DeletePreview | Clarification
 
-export async function sendCommand(listId: number, text: string): Promise<CommandResult> {
-  const response = await fetch('/api/commands', {
+function isTaskAction(value: unknown): value is TaskAction {
+  return value === 'complete_todo' || value === 'delete_todo'
+}
+
+export async function sendCommand(
+  listId: number,
+  text: string,
+  timeoutMs = DEFAULT_TIMEOUT_MS,
+): Promise<CommandResult> {
+  const response = await fetchWithTimeout('/api/commands', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ list_id: listId, text }),
-  })
+  }, timeoutMs)
   const result = await responseBody(response)
-  if (result.kind === 'clarify' && Array.isArray(result.candidates) &&
-      (result.candidates.length === 0 || result.action === 'complete_todo' || result.action === 'delete_todo') &&
-      result.candidates.every(row => isRecord(row) && isPositiveInt(row.id) &&
-        isPositiveInt(row.version) && typeof row.title === 'string' && row.title.trim())) {
-    return result as Clarification
+  if (result.kind === 'clarify' && Array.isArray(result.candidates)) {
+    const validAction = result.candidates.length === 0
+      ? (result.action === undefined || isTaskAction(result.action))
+      : isTaskAction(result.action)
+    const seenIds = new Set<number>()
+    const validCandidates = result.candidates.every(row => {
+      if (!isRecord(row) || !isPositiveInt(row.id) || !isPositiveInt(row.version) ||
+          !isNonEmptyString(row.title) || seenIds.has(row.id)) {
+        return false
+      }
+      seenIds.add(row.id)
+      return true
+    })
+    if (validAction && validCandidates) {
+      return result as Clarification
+    }
   }
   if (isPositiveInt(result.id)) {
-    if (result.kind === 'unchanged') return result as UnchangedTask
+    if (result.kind === 'unchanged' &&
+        (result.action === undefined || result.action === 'complete_todo') &&
+        (result.list_id === undefined || result.list_id === listId)) {
+      return result as UnchangedTask
+    }
     if (result.list_id === listId) {
       if (result.kind === 'applied' && (result.action === 'create_todo' || result.action === 'complete_todo')) {
         return result as AppliedCreate | AppliedTask
       }
-      if (result.kind === 'preview' && typeof result.token === 'string' && result.token &&
-          typeof result.title === 'string' && result.title.trim()) return result as DeletePreview
+      if (result.kind === 'preview' &&
+          (result.action === undefined || result.action === 'delete_todo') &&
+          isNonEmptyString(result.token) && isNonEmptyString(result.title)) {
+        return result as DeletePreview
+      }
     }
   }
   throw new TypeError('Unconfirmed command response.')

@@ -100,7 +100,9 @@ export function TaskRow({
             if (!event.currentTarget.contains(event.relatedTarget)) setMenu(null)
           }}
           onKeyDown={event => {
-            if (event.key === 'Escape') {
+            if (event.key === 'Escape' && menu) {
+              event.preventDefault()
+              event.stopPropagation()
               setMenu(null)
               trigger.current?.focus()
             }

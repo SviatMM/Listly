@@ -28,7 +28,15 @@ import {
   viewIncludesTask,
   type NavView,
 } from './taskViews'
-import { createLatestRequestGuard, isReloadDisabled, restoreFocus, runLatestRefresh } from './uiGuards'
+import {
+  createLatestRequestGuard,
+  formatRecoveryError,
+  isReloadDisabled,
+  restoreFocus,
+  runLatestRefresh,
+  shouldRestoreCommandFocus,
+  type FocusableElement,
+} from './uiGuards'
 
 type NoticeAction = {
   label: string
@@ -98,6 +106,7 @@ export function AppShell() {
   const headingRef = useRef<HTMLHeadingElement>(null)
   const pendingFocus = useRef<'delete' | 'form' | 'complete' | 'command' | null>(null)
   const pendingCreation = useRef<number | null>(null)
+  const commandDeletePending = useRef(false)
   const cancelButton = useRef<HTMLButtonElement>(null)
   const formDialog = useRef<HTMLDialogElement>(null)
   const titleRef = useRef<HTMLInputElement>(null)
@@ -229,6 +238,16 @@ export function AppShell() {
     const target = pendingFocus.current
     if (!target) return
     pendingFocus.current = null
+    if (target === 'command') {
+      const active = document.activeElement
+      const insideForm = Boolean(active && commandInput.current?.closest('form')?.contains(active))
+      const isRoot = active === document.body || active === document.documentElement
+      if (!shouldRestoreCommandFocus(active as FocusableElement | null, insideForm, isRoot)) {
+        deleteTrigger.current = null
+        completeTrigger.current = null
+        return
+      }
+    }
     const trigger =
       target === 'delete'
         ? deleteTrigger.current
@@ -355,16 +374,17 @@ export function AppShell() {
 
   async function recover(err: unknown, fallback: string) {
     const refreshed = await refresh()
-    const message = err instanceof Error && !(err instanceof TypeError) ? err.message : fallback
+    const message = formatRecoveryError(err, fallback)
     setError(refreshed ? message : `${message} Reload the list before retrying.`)
   }
 
-  async function showCompletion(id: number, listId: number, unchanged: boolean) {
-    if (!await refresh({ id, listId, state: 'done' })) return
+  async function showCompletion(id: number, listId: number, unchanged: boolean): Promise<boolean> {
+    if (!await refresh({ id, listId, state: 'done' })) return false
     setRecent(id)
     setTodayCompletedOpen(true)
     setNotice(unchanged ? 'Task was already completed.' : 'Task completed.')
     setNoticeAction({ label: 'View in Completed', targetView: 'completed', highlightId: id })
+    return true
   }
 
   function currentCandidate(choice: Candidate) {
@@ -404,17 +424,18 @@ export function AppShell() {
         if (!target || target.deleted_at || target.title !== result.title) {
           throw new TypeError('Unverified delete preview.')
         }
+        commandDeletePending.current = true
         setPendingDelete(result)
       } else if (result.kind === 'applied' && result.action === 'create_todo') {
         if (await refresh({ id: result.id, listId, state: 'open' })) {
           setRecent(result.id)
           setNotice('Task created.')
           setNoticeAction({ label: 'View in ' + commandList.name, targetView: `list:${listId}`, highlightId: result.id })
+          setCommand('')
         }
-      } else {
-        await showCompletion(result.id, listId, result.kind === 'unchanged')
+      } else if (await showCompletion(result.id, listId, result.kind === 'unchanged')) {
+        setCommand('')
       }
-      setCommand('')
     } catch (err) {
       await recover(err, 'Command result uncertain. Check the list before retrying.')
     } finally {
@@ -444,6 +465,7 @@ export function AppShell() {
 
   async function startDelete(task: Todo, button: HTMLButtonElement) {
     if (saving || task.deleted_at) return
+    commandDeletePending.current = false
     deleteTrigger.current = button
     pendingFocus.current = 'delete'
     setSaving(true)
@@ -465,6 +487,8 @@ export function AppShell() {
   async function finishDelete(accept: boolean) {
     const preview = pendingDelete
     if (!preview || saving) return
+    const fromCommand = commandDeletePending.current
+    commandDeletePending.current = false
     setSaving(true)
     clearNotice()
     setError('')
@@ -487,6 +511,7 @@ export function AppShell() {
       deleteTrigger.current = null
       const verified = await refresh({ id: preview.id, listId: preview.list_id, state: 'trash' })
       if (verified) {
+        if (fromCommand) setCommand('')
         setRecent(preview.id)
         setNotice('Task moved to Trash.')
         setNoticeAction({
@@ -543,7 +568,15 @@ export function AppShell() {
 
   return (
     <div className={collapsed ? 'app collapsed' : 'app'} onKeyDown={event => {
-      if (event.key === 'Escape' && choices?.candidates.length) cancelChoices()
+      if (
+        event.key === 'Escape' &&
+        !event.defaultPrevented &&
+        choices?.candidates.length &&
+        !formDialog.current?.open &&
+        !confirmDialog.current?.open
+      ) {
+        cancelChoices()
+      }
     }}>
       <TopBar collapsed={collapsed} toggle={() => setCollapsed(!collapsed)}>
         <TaskIsland inputRef={commandInput} text={command} listName={commandList?.name}
@@ -587,7 +620,7 @@ export function AppShell() {
             </header>
 
             <div className="status-bar" role="status" aria-live="polite">
-              <span>{notice || (loading ? 'Loading tasks…' : '')}</span>
+              <span>{notice || (saving ? 'Working…' : loading ? 'Loading tasks…' : '')}</span>
               {noticeAction && (
                 <button
                   type="button"

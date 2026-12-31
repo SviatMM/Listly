@@ -73,3 +73,25 @@ export function restoreFocus(
   }
   return null
 }
+
+export function shouldRestoreCommandFocus(
+  active: FocusableElement | null | undefined,
+  insideCommandForm: boolean,
+  isRootContainer: boolean,
+): boolean {
+  if (!active || isRootContainer || insideCommandForm) return true
+  return !active.isConnected || Boolean(active.disabled)
+}
+
+export function formatRecoveryError(err: unknown, fallback: string): string {
+  if (err instanceof TypeError) {
+    if (err.message === 'Request timed out.' || /^Request failed \(\d+\)\.$/.test(err.message)) {
+      return `${err.message} Check the list before retrying.`
+    }
+    return fallback
+  }
+  if (err instanceof Error && err.message.trim().length > 0) {
+    return err.message.trim()
+  }
+  return fallback
+}

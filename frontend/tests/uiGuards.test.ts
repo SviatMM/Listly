@@ -3,9 +3,11 @@ import test from 'node:test'
 import { readTasks, type Snapshot } from '../src/api.ts'
 import {
   createLatestRequestGuard,
+  formatRecoveryError,
   isReloadDisabled,
   restoreFocus,
   runLatestRefresh,
+  shouldRestoreCommandFocus,
   type FocusableElement,
 } from '../src/uiGuards.ts'
 
@@ -259,4 +261,39 @@ test('P1-3: restoreFocus keeps Cancel/Escape target and falls back to heading wh
 
   // Neither target is focusable.
   assert.equal(restoreFocus(null, makeFocusable('h1', { isConnected: false })), null)
+})
+
+test('shouldRestoreCommandFocus respects user focus moved outside the command island', () => {
+  const sidebarToggle = makeFocusable('toggle-sidebar', { isConnected: true, disabled: false })
+  const disabledButton = makeFocusable('send', { isConnected: true, disabled: true })
+  const removedCandidate = makeFocusable('candidate', { isConnected: false, disabled: false })
+
+  assert.equal(shouldRestoreCommandFocus(sidebarToggle, false, false), false)
+  assert.equal(shouldRestoreCommandFocus(sidebarToggle, true, false), true)
+  assert.equal(shouldRestoreCommandFocus(null, false, true), true)
+  assert.equal(shouldRestoreCommandFocus(disabledButton, false, false), true)
+  assert.equal(shouldRestoreCommandFocus(removedCandidate, false, false), true)
+})
+
+test('formatRecoveryError keeps HTTP status and timeout context without hiding errors', () => {
+  assert.equal(
+    formatRecoveryError(new TypeError('Request timed out.'), 'Command result uncertain.'),
+    'Request timed out. Check the list before retrying.',
+  )
+  assert.equal(
+    formatRecoveryError(new TypeError('Request failed (502).'), 'Command result uncertain.'),
+    'Request failed (502). Check the list before retrying.',
+  )
+  assert.equal(
+    formatRecoveryError(new TypeError('Unconfirmed server response.'), 'Command result uncertain.'),
+    'Command result uncertain.',
+  )
+  assert.equal(
+    formatRecoveryError(new Error('Request failed (429).'), 'Command result uncertain.'),
+    'Request failed (429).',
+  )
+  assert.equal(
+    formatRecoveryError(new Error('   '), 'Command result uncertain.'),
+    'Command result uncertain.',
+  )
 })

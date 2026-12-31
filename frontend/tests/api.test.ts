@@ -86,7 +86,7 @@ describe('readTasks', () => {
     assert.deepEqual(await readTasks(), snapshot)
   })
 
-  for (const due_date of ['2026-02-31', '2026-02-29', '1900-02-29', '2026-04-31', '2026-13-01', '0000-01-01']) {
+  for (const due_date of ['2026-02-31', '2026-02-29', '1900-02-29', '2026-04-31', '2026-00-10', '2026-13-01', '0000-01-01']) {
     it(`rejects impossible due_date ${due_date} in a successful response`, async () => {
       const todos = [baseTodo, { ...baseTodo, id: 2, due_date }]
       globalThis.fetch = async () => jsonResponse({ mode: 'mock', lists: [baseList], todos })
@@ -138,6 +138,16 @@ describe('readTasks', () => {
     await assert.rejects(() => readTasks(), {
       name: 'Error',
       message: 'Could not load tasks.',
+    })
+  })
+
+  it('aborts hung GET /api/tasks after bounded timeout', async () => {
+    globalThis.fetch = async (_url, init) => await new Promise<Response>((_resolve, reject) => {
+      init?.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')))
+    })
+    await assert.rejects(() => readTasks(20), {
+      name: 'TypeError',
+      message: 'Request timed out.',
     })
   })
 })
