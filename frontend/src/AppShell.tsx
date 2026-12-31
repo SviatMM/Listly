@@ -9,7 +9,8 @@ import {
   type TaskList,
   type Todo,
 } from './api'
-import { Icon, type IconName } from './icons'
+import { TaskNavigation, TopBar } from './TaskNavigation'
+import { getListIcon, Icon, type IconName } from './icons'
 import { CreateTaskDialog, DeleteConfirmDialog, type TaskDraft } from './TaskDialogs'
 import {
   computeSidebarCounts,
@@ -31,10 +32,6 @@ type NoticeAction = {
   label: string
   targetView: NavView
   highlightId: number
-}
-
-function getListIcon(name: string): IconName {
-  return name.trim().toLowerCase() === 'inbox' ? 'inbox' : 'folder'
 }
 
 function findInboxList(lists: TaskList[]): TaskList | undefined {
@@ -73,6 +70,8 @@ function TaskRow({
   onComplete: (task: Todo, checkbox: HTMLInputElement) => void
   onDelete: (task: Todo, button: HTMLButtonElement) => void
 }) {
+  const trigger = useRef<HTMLButtonElement>(null)
+  const [expanded, setExpanded] = useState(false)
   const inTrash = view === 'trash'
   const complete = task.status === 'done'
   const overdue = isOverdue(task, todayIso)
@@ -127,9 +126,7 @@ function TaskRow({
             <span>{dueTimeLabel}</span>
           </span>
         ) : (
-          <span className="task-cell task-cell-due is-empty" aria-label="No due time">
-            —
-          </span>
+          <span className="task-cell task-cell-due is-empty" aria-label="No due time" />
         )
       ) : task.due_date ? (
         <span className={`task-cell task-cell-due${overdue ? ' is-overdue' : ''}`}>
@@ -148,15 +145,36 @@ function TaskRow({
       )}
 
       {!inTrash && (
-        <button
-          type="button"
-          className="delete-task"
-          disabled={busy}
-          aria-label={`Move ${task.title} (task ${task.id}) to Trash`}
-          onClick={event => onDelete(task, event.currentTarget)}
-        >
-          <Icon name="trash" size={16} />
-        </button>
+        <div className="row-actions"
+          onBlur={event => {
+            if (!event.currentTarget.contains(event.relatedTarget)) setExpanded(false)
+          }}
+          onKeyDown={event => {
+            if (event.key === 'Escape') {
+              setExpanded(false)
+              trigger.current?.focus()
+            }
+          }}>
+          <button type="button" ref={trigger} disabled={busy} aria-expanded={expanded}
+            aria-label={`Actions for ${task.title} (task ${task.id})`}
+            onClick={event => {
+              event.currentTarget.focus()
+              setExpanded(!expanded)
+            }}>
+            <Icon name="more" />
+          </button>
+          {expanded && (
+            <button className="delete-task" type="button" disabled={busy}
+              onMouseDown={event => event.preventDefault()}
+              onClick={() => {
+                setExpanded(false)
+                if (trigger.current) onDelete(task, trigger.current)
+              }}>
+              <Icon name="trash" size={16} />
+              Move to Trash
+            </button>
+          )}
+        </div>
       )}
     </li>
   )
@@ -192,6 +210,7 @@ export function AppShell() {
   const [error, setError] = useState('')
   const [formError, setFormError] = useState('')
   const [recent, setRecent] = useState<number>()
+  const [collapsed, setCollapsed] = useState(false)
   const [view, setView] = useState<NavView>('all')
   const [todayCompletedOpen, setTodayCompletedOpen] = useState(true)
   const [pendingDelete, setPendingDelete] = useState<DeletePreview>()
@@ -598,140 +617,30 @@ export function AppShell() {
   const flatTasks =
     view !== 'today' && view !== 'upcoming' ? selectFlatTasks(todos, view, todayIso) : null
 
+  function taskRows(tasks: Todo[]) {
+    return tasks.map(task => (
+      <TaskRow
+        key={task.id}
+        task={task}
+        list={lists.find(list => list.id === task.list_id)}
+        view={view}
+        todayIso={todayIso}
+        busy={busy}
+        recent={recent === task.id}
+        onComplete={complete}
+        onDelete={startDelete}
+      />
+    ))
+  }
+
   return (
-    <>
-      <header className="topbar">
-        <div className="command-island" aria-disabled="true">
-          <Icon name="waveform" size={16} />
-          <span className="command-divider" aria-hidden="true" />
-          <span className="command-placeholder">Type a task or speak</span>
-          <span className="command-stage-badge">Stage 3</span>
-          <span className="command-mic-static" aria-hidden="true">
-            <Icon name="mic" size={15} />
-          </span>
-        </div>
-        {data?.mode === 'mock' && <span className="demo-badge">Demo</span>}
-      </header>
-
+    <div className={collapsed ? 'app collapsed' : 'app'}>
+      <TopBar demo={data?.mode === 'mock'} collapsed={collapsed} toggle={() => setCollapsed(!collapsed)} />
       <div className="shell-body">
-        <div className="icon-rail">
-          <button
-            type="button"
-            className="rail-button"
-            aria-label="Tasks"
-            aria-current="page"
-            disabled={busy}
-            onClick={() => selectView(defaultTasksView)}
-          >
-            <Icon name="tasks" size={19} />
-          </button>
-          <span className="rail-indicator" aria-hidden="true" title="Calendar (planned)">
-            <Icon name="calendar" size={19} />
-          </span>
-          <span
-            className="rail-indicator is-bottom"
-            aria-hidden="true"
-            title="Settings (planned)"
-          >
-            <Icon name="settings" size={19} />
-          </span>
-        </div>
+        <TaskNavigation lists={lists} counts={counts} busy={busy} view={view}
+          selectView={selectView} defaultView={defaultTasksView} />
 
-        <aside className="context-sidebar" aria-label="Task navigation">
-          <div className="sidebar-title">Tasks</div>
-          <nav className="sidebar-nav" aria-label="Task views">
-            <div className="sidebar-group">
-              <button
-                type="button"
-                className="nav-item"
-                aria-current={view === 'all' ? 'page' : undefined}
-                disabled={busy}
-                onClick={() => selectView('all')}
-              >
-                <Icon name="all" size={17} />
-                <span className="nav-label">All tasks</span>
-                <span className="nav-count">{counts.all}</span>
-              </button>
-              <button
-                type="button"
-                className="nav-item"
-                aria-current={view === 'today' ? 'page' : undefined}
-                disabled={busy}
-                onClick={() => selectView('today')}
-              >
-                <Icon name="today" size={17} />
-                <span className="nav-label">Today</span>
-                <span className="nav-count">{counts.today}</span>
-              </button>
-              <button
-                type="button"
-                className="nav-item"
-                aria-current={view === 'upcoming' ? 'page' : undefined}
-                disabled={busy}
-                onClick={() => selectView('upcoming')}
-              >
-                <Icon name="upcoming" size={17} />
-                <span className="nav-label">Upcoming</span>
-                <span className="nav-count">{counts.upcoming}</span>
-              </button>
-            </div>
-
-            {lists.length > 0 && (
-              <>
-                <div className="sidebar-divider" aria-hidden="true" />
-                <div className="sidebar-section-label">My lists</div>
-                <div className="sidebar-group">
-                  {lists.map(list => {
-                    const listView: NavView = `list:${list.id}`
-                    const count = counts.byList[list.id] ?? 0
-                    return (
-                      <button
-                        key={list.id}
-                        type="button"
-                        className="nav-item"
-                        aria-current={view === listView ? 'page' : undefined}
-                        disabled={busy}
-                        onClick={() => selectView(listView)}
-                      >
-                        <Icon name={getListIcon(list.name)} size={17} />
-                        <span className="nav-label">{list.name}</span>
-                        <span className="nav-count">{count}</span>
-                      </button>
-                    )
-                  })}
-                </div>
-              </>
-            )}
-
-            <div className="sidebar-group-bottom">
-              <div className="sidebar-divider" aria-hidden="true" />
-              <button
-                type="button"
-                className="nav-item"
-                aria-current={view === 'completed' ? 'page' : undefined}
-                disabled={busy}
-                onClick={() => selectView('completed')}
-              >
-                <Icon name="checkCircle" size={17} />
-                <span className="nav-label">Completed</span>
-                {counts.completed > 0 && <span className="nav-count">{counts.completed}</span>}
-              </button>
-              <button
-                type="button"
-                className="nav-item"
-                aria-current={view === 'trash' ? 'page' : undefined}
-                disabled={busy}
-                onClick={() => selectView('trash')}
-              >
-                <Icon name="trash" size={17} />
-                <span className="nav-label">Trash</span>
-                {counts.trash > 0 && <span className="nav-count">{counts.trash}</span>}
-              </button>
-            </div>
-          </nav>
-        </aside>
-
-        <main className="workspace">
+        <main className="workspace" data-view={view}>
           <div className="workspace-inner">
             <header className="workspace-header">
               <div className="workspace-title-block">
@@ -740,6 +649,11 @@ export function AppShell() {
                 </h1>
                 <p className="workspace-subtitle">{subtitle}</p>
               </div>
+              {!inTrash && (
+                <button disabled aria-label="Filter" title="Filter unavailable" className="filter">
+                  <Icon name="filter" size={19} />
+                </button>
+              )}
               {!inTrash && (
                 <button
                   ref={addTaskButton}
@@ -809,19 +723,7 @@ export function AppShell() {
                       </div>
                       {todayData.open.length > 0 && (
                         <ul className="task-list">
-                          {todayData.open.map(task => (
-                            <TaskRow
-                              key={task.id}
-                              task={task}
-                              list={lists.find(list => list.id === task.list_id)}
-                              view={view}
-                              todayIso={todayIso}
-                              busy={busy}
-                              recent={recent === task.id}
-                              onComplete={complete}
-                              onDelete={startDelete}
-                            />
-                          ))}
+                          {taskRows(todayData.open)}
                         </ul>
                       )}
                     </section>
@@ -845,28 +747,13 @@ export function AppShell() {
                               <span className="section-count">{todayData.completed.length}</span>
                             </button>
                           </div>
-                          <span className="columns-col">List</span>
-                          <span className="columns-col">Due time</span>
-                          <span aria-hidden="true" />
                         </div>
                         <ul
                           id="today-completed-list"
                           className="task-list"
                           hidden={!todayCompletedOpen}
                         >
-                          {todayData.completed.map(task => (
-                            <TaskRow
-                              key={task.id}
-                              task={task}
-                              list={lists.find(list => list.id === task.list_id)}
-                              view={view}
-                              todayIso={todayIso}
-                              busy={busy}
-                              recent={recent === task.id}
-                              onComplete={complete}
-                              onDelete={startDelete}
-                            />
-                          ))}
+                          {taskRows(todayData.completed)}
                         </ul>
                       </section>
                     )}
@@ -880,29 +767,9 @@ export function AppShell() {
                 {upcomingGroups.length > 0 ? (
                   upcomingGroups.map(group => (
                     <section key={group.date} className="task-section" aria-label={group.label}>
-                      <div className="upcoming-group-header">
-                        <div className="upcoming-group-title">
-                          <span>{group.label}</span>
-                          <span className="section-count">{group.tasks.length}</span>
-                        </div>
-                        <span className="columns-col">List</span>
-                        <span className="columns-col">Due time</span>
-                        <span aria-hidden="true" />
-                      </div>
+                      <h2 className="upcoming-group-header">{group.label}</h2>
                       <ul className="task-list">
-                        {group.tasks.map(task => (
-                          <TaskRow
-                            key={task.id}
-                            task={task}
-                            list={lists.find(list => list.id === task.list_id)}
-                            view={view}
-                            todayIso={todayIso}
-                            busy={busy}
-                            recent={recent === task.id}
-                            onComplete={complete}
-                            onDelete={startDelete}
-                          />
-                        ))}
+                        {taskRows(group.tasks)}
                       </ul>
                     </section>
                   ))
@@ -929,19 +796,7 @@ export function AppShell() {
                 </div>
                 {flatTasks.length > 0 ? (
                   <ul className="task-list">
-                    {flatTasks.map(task => (
-                      <TaskRow
-                        key={task.id}
-                        task={task}
-                        list={lists.find(list => list.id === task.list_id)}
-                        view={view}
-                        todayIso={todayIso}
-                        busy={busy}
-                        recent={recent === task.id}
-                        onComplete={complete}
-                        onDelete={startDelete}
-                      />
-                    ))}
+                    {taskRows(flatTasks)}
                   </ul>
                 ) : (
                   <EmptyState
@@ -999,6 +854,6 @@ export function AppShell() {
         saving={saving}
         onResolve={accept => void finishDelete(accept)}
       />
-    </>
+    </div>
   )
 }

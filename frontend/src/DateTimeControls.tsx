@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ChangeEvent, type KeyboardEvent, type RefObject } from 'react'
 import type { TaskList } from './api'
-import { Icon } from './icons'
+import { getListIcon, Icon } from './icons'
 import { addDaysIso, formatDisplayTime, formatShortDate, parseIsoDateParts } from './taskViews'
 
 const WEEKDAYS = ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'] as const
@@ -75,10 +75,6 @@ function buildMonthCells(cursor: MonthCursor): Array<{ iso: string; day: number;
   return cells
 }
 
-function iconForList(name: string) {
-  return name.trim().toLowerCase() === 'inbox' ? 'inbox' : 'folder'
-}
-
 function usePopoverDismiss(
   open: boolean,
   disabled: boolean,
@@ -137,7 +133,7 @@ export function ListRowControl({
     return (
       <div className="prop-row is-readonly">
         <span className="prop-label">
-          <Icon name={iconForList(selectedName)} size={17} />
+          <Icon name={getListIcon(selectedName)} size={17} />
           List
         </span>
         <span className="prop-value">{selectedName}</span>
@@ -158,7 +154,7 @@ export function ListRowControl({
         onClick={() => setOpen(prev => !prev)}
       >
         <span className="prop-label">
-          <Icon name={iconForList(selectedName)} size={17} />
+          <Icon name={getListIcon(selectedName)} size={17} />
           List
         </span>
         <span className="prop-value">
@@ -183,7 +179,7 @@ export function ListRowControl({
                   triggerRef.current?.focus()
                 }}
               >
-                <Icon name={iconForList(list.name)} size={16} />
+                <Icon name={getListIcon(list.name)} size={16} />
                 <span>{list.name}</span>
                 {isSelected && <Icon name="check" size={15} />}
               </button>

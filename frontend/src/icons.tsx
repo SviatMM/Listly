@@ -1,4 +1,8 @@
 export type IconName =
+  | 'panel'
+  | 'search'
+  | 'more'
+  | 'filter'
   | 'tasks'
   | 'calendar'
   | 'settings'
@@ -21,6 +25,14 @@ export type IconName =
 
 function renderIcon(name: IconName) {
   switch (name) {
+    case 'panel':
+      return <><rect x="3" y="4" width="18" height="16" rx="3" /><path d="M10 4v16" /></>
+    case 'search':
+      return <><circle cx="10" cy="10" r="7" /><path d="m15 15 6 6" /></>
+    case 'more':
+      return [4, 12, 20].map(x => <circle key={x} cx={x} cy="12" r="1.6" fill="currentColor" stroke="none" />)
+    case 'filter':
+      return <path d="M3 7h8m4 0h6M3 17h4m4 0h10M11 5h4v4h-4zM7 15h4v4H7z" />
     case 'tasks':
       return <path d="M4 7l2 2 3.5-4M12.5 7H20M4 16.5l2 2 3.5-4M12.5 16.5H20" />
     case 'calendar':
@@ -42,20 +54,9 @@ function renderIcon(name: IconName) {
         <path d="M12 4L4 8.2 12 12.4l8-4.2L12 4zM4 12.2L12 16.4l8-4.2M4 16.2L12 20.4l8-4.2" />
       )
     case 'today':
-      return (
-        <>
-          <rect x="3.5" y="5" width="17" height="15.5" rx="3" />
-          <path d="M8 3v4M16 3v4M3.5 10h17" />
-          <circle cx="12" cy="15.25" r="2" />
-        </>
-      )
+      return <><circle cx="12" cy="12" r="9" /><circle cx="12" cy="12" r="2" /></>
     case 'upcoming':
-      return (
-        <>
-          <rect x="3.5" y="5" width="17" height="15.5" rx="3" />
-          <path d="M8 3v4M16 3v4M3.5 10h17M9.25 15.25h5.5M12.75 13l2.25 2.25-2.25 2.25" />
-        </>
-      )
+      return <><circle cx="12" cy="12" r="9" /><path d="M12 6v6l4 3" /></>
     case 'inbox':
       return (
         <>
@@ -106,7 +107,7 @@ function renderIcon(name: IconName) {
       )
     case 'waveform':
       return (
-        <path d="M3 10.5v3M6 7.5v9M9 4.5v15M12 8.5v7M15 5.5v13M18 8v8M21 10.5v3" />
+        <path d="M1 10.5v3M4.7 8v8M8.3 4v16M12 9v6M15.7 2v20M19.3 6v12M23 10v4" strokeWidth="2.2" />
       )
   }
 }
@@ -128,7 +129,7 @@ export function Icon({
       className={className}
       fill="none"
       stroke="currentColor"
-      strokeWidth={name === 'check' ? 2.4 : 1.75}
+      strokeWidth={name === 'check' ? 2.4 : 1.55}
       strokeLinecap="round"
       strokeLinejoin="round"
       aria-hidden="true"
@@ -137,4 +138,8 @@ export function Icon({
       {renderIcon(name)}
     </svg>
   )
+}
+
+export function getListIcon(name: string): IconName {
+  return name.trim().toLowerCase() === 'inbox' ? 'inbox' : 'folder'
 }

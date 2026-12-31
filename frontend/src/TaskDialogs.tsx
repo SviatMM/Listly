@@ -145,7 +145,7 @@ export function DeleteConfirmDialog({
       ref={dialogRef}
       className="app-dialog delete-dialog"
       aria-labelledby="delete-heading"
-      aria-describedby="delete-description"
+      aria-describedby="delete-details"
       onCancel={event => {
         event.preventDefault()
         if (!saving) onResolve(false)
@@ -164,7 +164,7 @@ export function DeleteConfirmDialog({
         </button>
       </div>
       <div className="dialog-body">
-        <div className="delete-preview-card">
+        <div id="delete-details">
           <p id="delete-description" className="delete-preview-title">
             “{preview?.title}” <span className="delete-preview-id">· task #{preview?.id}</span>
           </p>
@@ -178,7 +178,7 @@ export function DeleteConfirmDialog({
           )}
         </div>
         <p className="dialog-note">
-          The task will remain in Trash (read-only). You can cancel this action.
+          Trash is read-only.
         </p>
       </div>
       <div className="dialog-footer">
@@ -193,7 +193,7 @@ export function DeleteConfirmDialog({
         </button>
         <button
           type="button"
-          className="danger-button"
+          className="secondary-button"
           disabled={saving}
           onClick={() => onResolve(true)}
         >
