@@ -71,7 +71,7 @@ function TaskRow({
   onDelete: (task: Todo, button: HTMLButtonElement) => void
 }) {
   const trigger = useRef<HTMLButtonElement>(null)
-  const [expanded, setExpanded] = useState(false)
+  const [menu, setMenu] = useState<'above' | 'below' | null>(null)
   const inTrash = view === 'trash'
   const complete = task.status === 'done'
   const overdue = isOverdue(task, todayIso)
@@ -147,27 +147,30 @@ function TaskRow({
       {!inTrash && (
         <div className="row-actions"
           onBlur={event => {
-            if (!event.currentTarget.contains(event.relatedTarget)) setExpanded(false)
+            if (!event.currentTarget.contains(event.relatedTarget)) setMenu(null)
           }}
           onKeyDown={event => {
             if (event.key === 'Escape') {
-              setExpanded(false)
+              setMenu(null)
               trigger.current?.focus()
             }
           }}>
-          <button type="button" ref={trigger} disabled={busy} aria-expanded={expanded}
+          <button type="button" ref={trigger} disabled={busy} aria-expanded={!!menu}
             aria-label={`Actions for ${task.title} (task ${task.id})`}
             onClick={event => {
               event.currentTarget.focus()
-              setExpanded(!expanded)
+              const row = event.currentTarget.closest('li')!
+              const workspace = row.closest('.workspace')!
+              const space = workspace.getBoundingClientRect().bottom - row.getBoundingClientRect().bottom
+              setMenu(menu ? null : space < 56 ? 'above' : 'below')
             }}>
             <Icon name="more" />
           </button>
-          {expanded && (
-            <button className="delete-task" type="button" disabled={busy}
+          {menu && (
+            <button className="delete-task" data-side={menu} type="button" disabled={busy}
               onMouseDown={event => event.preventDefault()}
               onClick={() => {
-                setExpanded(false)
+                setMenu(null)
                 if (trigger.current) onDelete(task, trigger.current)
               }}>
               <Icon name="trash" size={16} />
@@ -223,6 +226,7 @@ export function AppShell() {
   const deleteTrigger = useRef<HTMLButtonElement | null>(null)
   const completeTrigger = useRef<HTMLInputElement | null>(null)
   const addTaskButton = useRef<HTMLButtonElement>(null)
+  const statusActionRef = useRef<HTMLButtonElement>(null)
   const headingRef = useRef<HTMLHeadingElement>(null)
   const pendingFocus = useRef<'delete' | 'form' | 'complete' | null>(null)
   const pendingCreation = useRef<number | null>(null)
@@ -360,7 +364,7 @@ export function AppShell() {
           : addTaskButton.current
     deleteTrigger.current = null
     completeTrigger.current = null
-    restoreFocus(trigger, headingRef.current)
+    restoreFocus(trigger, statusActionRef.current ?? headingRef.current)
   }, [pendingDelete, saving, loading, view])
 
   function openForm() {
@@ -673,6 +677,7 @@ export function AppShell() {
               {noticeAction && (
                 <button
                   type="button"
+                  ref={statusActionRef}
                   className="status-action"
                   disabled={busy}
                   onClick={() => {

@@ -1,18 +1,11 @@
-import { useEffect, useRef, useState, type ChangeEvent, type KeyboardEvent, type RefObject } from 'react'
+import { useEffect, useRef, useState, type RefObject } from 'react'
 import type { TaskList } from './api'
 import { getListIcon, Icon } from './icons'
 import { addDaysIso, formatDisplayTime, formatShortDate, parseIsoDateParts } from './taskViews'
 
 const WEEKDAYS = ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'] as const
 const TIME_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/
-const HOURS = Array.from({ length: 24 }, (_, hour) => pad2(hour))
-const MINUTES = Array.from({ length: 12 }, (_, index) => pad2(index * 5))
-const TIME_PRESETS = [
-  { label: '9:00 AM', value: '09:00' },
-  { label: '12:00 PM', value: '12:00' },
-  { label: '3:30 PM', value: '15:30' },
-  { label: '6:00 PM', value: '18:00' },
-] as const
+const TIME_PRESETS = ['09:00', '12:00', '15:30', '18:00']
 
 const MONTH_FORMATTER = new Intl.DateTimeFormat('en-US', {
   month: 'long',
@@ -365,9 +358,6 @@ export function TimePickerRow({
 
   usePopoverDismiss(open, disabled, wrapRef, triggerRef, setOpen)
 
-  const hasValidValue = TIME_PATTERN.test(value)
-  const [currentHour, currentMinute] = hasValidValue ? value.split(':') : ['', '']
-
   function toggleOpen() {
     if (!open) {
       setDraftTime(value)
@@ -384,38 +374,12 @@ export function TimePickerRow({
     triggerRef.current?.focus()
   }
 
-  function pickPart(nextHour: string, nextMinute: string) {
-    const nextTime = `${nextHour}:${nextMinute}`
-    onChange(nextTime)
-    setDraftTime(nextTime)
-    setDraftError('')
-  }
-
-  function handleDraftChange(event: ChangeEvent<HTMLInputElement>) {
-    const next = event.target.value
-    setDraftTime(next)
-    setDraftError('')
-    const trimmed = next.trim()
-    if (TIME_PATTERN.test(trimmed)) onChange(trimmed)
-  }
-
   function applyDraft() {
-    const trimmed = draftTime.trim()
-    if (trimmed === '') {
-      selectAndClose('')
+    if (!TIME_PATTERN.test(draftTime)) {
+      setDraftError('Enter HH:MM from 00:00 to 23:59.')
       return
     }
-    if (TIME_PATTERN.test(trimmed)) {
-      selectAndClose(trimmed)
-      return
-    }
-    setDraftError('Use 24-hour format HH:MM, for example 15:30.')
-  }
-
-  function handleDraftKeyDown(event: KeyboardEvent<HTMLInputElement>) {
-    if (event.key !== 'Enter') return
-    event.preventDefault()
-    applyDraft()
+    selectAndClose(draftTime)
   }
 
   return (
@@ -454,74 +418,48 @@ export function TimePickerRow({
           {!hasDate && (
             <p className="picker-hint">Set a due date before saving a time.</p>
           )}
-          <div className="picker-presets">
-            {TIME_PRESETS.map(preset => (
-              <button
-                key={preset.value}
-                type="button"
-                className={`picker-preset${value === preset.value ? ' is-active' : ''}`}
-                onClick={() => selectAndClose(preset.value)}
-              >
-                {preset.label}
-              </button>
-            ))}
-            <button
-              type="button"
-              className="picker-preset"
-              onClick={() => selectAndClose('')}
-            >
-              Clear
-            </button>
-          </div>
           <div className="time-manual">
             <input
+              autoFocus
               type="text"
               inputMode="numeric"
               placeholder="HH:MM"
-              maxLength={5}
               aria-label="Exact time (HH:MM)"
+              aria-invalid={!!draftError}
+              aria-describedby={draftError ? 'time-error' : undefined}
               value={draftTime}
-              onChange={handleDraftChange}
-              onKeyDown={handleDraftKeyDown}
+              onFocus={event => event.currentTarget.select()}
+              onChange={event => {
+                const next = event.target.value
+                setDraftTime(next.replace(/^(\d{2})(\d{1,2})$/, '$1:$2'))
+                setDraftError('')
+              }}
+              onKeyDown={event => {
+                if (event.key === 'Enter') {
+                  event.preventDefault()
+                  applyDraft()
+                }
+              }}
             />
+            <button type="button" className="picker-preset" onClick={() => selectAndClose('')}>
+              Clear
+            </button>
             <button type="button" className="picker-preset" onClick={applyDraft}>
               Apply
             </button>
           </div>
-          {draftError && <p className="picker-hint">{draftError}</p>}
-          <div className="time-columns">
-            <div className="time-col" role="group" aria-label="Hour">
-              {HOURS.map(hour => {
-                const isSelected = currentHour === hour
-                return (
-                  <button
-                    key={hour}
-                    type="button"
-                    className={`time-option${isSelected ? ' is-selected' : ''}`}
-                    aria-pressed={isSelected}
-                    onClick={() => pickPart(hour, currentMinute || '00')}
-                  >
-                    {hour}
-                  </button>
-                )
-              })}
-            </div>
-            <div className="time-col" role="group" aria-label="Minute">
-              {MINUTES.map(minute => {
-                const isSelected = currentMinute === minute
-                return (
-                  <button
-                    key={minute}
-                    type="button"
-                    className={`time-option${isSelected ? ' is-selected' : ''}`}
-                    aria-pressed={isSelected}
-                    onClick={() => pickPart(currentHour || '09', minute)}
-                  >
-                    {minute}
-                  </button>
-                )
-              })}
-            </div>
+          {draftError && <p id="time-error" role="alert">{draftError}</p>}
+          <div className="picker-presets">
+            {TIME_PRESETS.map(time => (
+              <button
+                key={time}
+                type="button"
+                className={`picker-preset${value === time ? ' is-active' : ''}`}
+                onClick={() => selectAndClose(time)}
+              >
+                {time}
+              </button>
+            ))}
           </div>
         </div>
       )}
