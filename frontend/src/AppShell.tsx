@@ -9,6 +9,7 @@ import {
   type TaskList,
   type Todo,
 } from './api'
+import { timeError } from './timeInput'
 import { TaskNavigation, TopBar } from './TaskNavigation'
 import { getListIcon, Icon, type IconName } from './icons'
 import { CreateTaskDialog, DeleteConfirmDialog, type TaskDraft } from './TaskDialogs'
@@ -408,15 +409,16 @@ export function AppShell() {
     const trimmedTitle = draft.title.trim()
     const trimmedDescription = draft.description.trim()
     const trimmedDate = draft.dueDate.trim()
-    const trimmedTime = draft.dueTime.trim()
+    const time = draft.dueTime
 
     if (!trimmedTitle) {
       setFormError('Enter a task title.')
       titleRef.current?.focus()
       return
     }
-    if (trimmedTime && !trimmedDate) {
-      setFormError('Choose a due date before setting a time.')
+    const invalidTime = timeError(time, Boolean(trimmedDate))
+    if (invalidTime) {
+      setFormError(invalidTime)
       return
     }
 
@@ -432,7 +434,7 @@ export function AppShell() {
         title: trimmedTitle,
         description: trimmedDescription || null,
         due_date: trimmedDate || null,
-        due_time: trimmedTime || null,
+        due_time: time || null,
       })
       const verified = await refresh({ id: result.id, listId: result.list_id, state: 'open' })
       if (!verified) {
@@ -450,7 +452,7 @@ export function AppShell() {
           title: trimmedTitle,
           description: trimmedDescription || null,
           due_date: trimmedDate || null,
-          due_time: trimmedTime || null,
+          due_time: time || null,
           status: 'open',
           deleted_at: null,
           version: 1,

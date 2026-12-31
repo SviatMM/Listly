@@ -1,10 +1,10 @@
-import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type RefObject } from 'react'
+import { TIME_ERROR, TIME_PATTERN, wheelIndex } from './timeInput'
 import type { TaskList } from './api'
 import { getListIcon, Icon } from './icons'
 import { addDaysIso, formatDisplayTime, formatShortDate, parseIsoDateParts } from './taskViews'
 
 const WEEKDAYS = ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'] as const
-const TIME_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/
 const DEFAULT_TIME = '09:00'
 
 const MONTH_FORMATTER = new Intl.DateTimeFormat('en-US', {
@@ -74,31 +74,38 @@ function usePopoverDismiss(
   wrapRef: RefObject<HTMLDivElement | null>,
   triggerRef: RefObject<HTMLButtonElement | null>,
   setOpen: (open: boolean) => void,
+  onEscape?: () => void,
 ) {
+  const cancelEdit = useEffectEvent(() => onEscape?.())
   useEffect(() => {
     if (open && disabled) setOpen(false)
   }, [open, disabled, setOpen])
 
   useEffect(() => {
     if (!open) return
-    function handleOutsidePointer(event: PointerEvent) {
-      if (event.target instanceof Node && !wrapRef.current?.contains(event.target)) {
-        setOpen(false)
-      }
+    const wrap = wrapRef.current
+    const dialog = wrap?.closest('dialog')
+    function dismiss() { setOpen(false) }
+    function outside(event: Event) {
+      if (event.target instanceof Node && !wrap?.contains(event.target)) dismiss()
     }
-    function handleEscape(event: globalThis.KeyboardEvent) {
+    function escape(event: globalThis.KeyboardEvent) {
       if (event.key !== 'Escape') return
-      event.stopPropagation()
       event.preventDefault()
-      setOpen(false)
+      event.stopPropagation()
+      cancelEdit()
+      dismiss()
       triggerRef.current?.focus()
     }
-    const wrap = wrapRef.current
-    document.addEventListener('pointerdown', handleOutsidePointer)
-    wrap?.addEventListener('keydown', handleEscape)
+    document.addEventListener('pointerdown', outside)
+    document.addEventListener('focusin', outside)
+    dialog?.addEventListener('keydown', escape, true)
+    dialog?.addEventListener('close', dismiss)
     return () => {
-      document.removeEventListener('pointerdown', handleOutsidePointer)
-      wrap?.removeEventListener('keydown', handleEscape)
+      document.removeEventListener('pointerdown', outside)
+      document.removeEventListener('focusin', outside)
+      dialog?.removeEventListener('keydown', escape, true)
+      dialog?.removeEventListener('close', dismiss)
     }
   }, [open, wrapRef, triggerRef, setOpen])
 }
@@ -143,7 +150,6 @@ export function ListRowControl({
         disabled={disabled}
         aria-haspopup="listbox"
         aria-expanded={open}
-        aria-label="List"
         onClick={() => setOpen(prev => !prev)}
       >
         <span className="prop-label">
@@ -227,7 +233,6 @@ export function DatePickerRow({
         disabled={disabled}
         aria-haspopup="dialog"
         aria-expanded={open}
-        aria-label="Due date"
         onClick={toggleOpen}
       >
         <span className="prop-label">
@@ -346,13 +351,43 @@ function TimeWheel({ label, value, max, onChange }: {
   onChange: (next: number) => void
 }) {
   const wheel = useRef<HTMLDivElement>(null)
+  const fromScroll = useRef<number | null>(null)
 
   useLayoutEffect(() => {
     const node = wheel.current!
-    const step = node.firstElementChild!.clientHeight
-    // Align keyboard and typed changes without interrupting touch momentum.
-    if (Math.round(node.scrollTop / step) !== value) node.scrollTop = value * step
+    const step = node.firstElementChild?.clientHeight ?? 0
+    // Only external edits should reposition the wheel during a touch gesture.
+    if (step > 0 && fromScroll.current !== value) node.scrollTop = value * step
+    fromScroll.current = null
   }, [value])
+
+  useEffect(() => {
+    const node = wheel.current!
+    let lastTurn = -Infinity
+    let remainder = 0
+    function turn(event: WheelEvent) {
+      if (event.ctrlKey || !event.deltaY) return
+      const step = node.firstElementChild?.clientHeight ?? 0
+      const index = wheelIndex(node.scrollTop, step, max)
+      if (index === null) return
+      event.preventDefault()
+      // One short notch advances a row. Accumulate trackpad bursts instead
+      // of treating each tiny event as a separate notch.
+      const direction = Math.sign(event.deltaY)
+      if (event.timeStamp - lastTurn > 100 || event.deltaMode !== 0) {
+        remainder = direction * step
+      } else {
+        remainder += event.deltaY
+      }
+      lastTurn = event.timeStamp
+      if (Math.abs(remainder) >= step) {
+        node.scrollTop = (index + Math.sign(remainder)) * step
+        remainder %= step
+      }
+    }
+    node.addEventListener('wheel', turn, { passive: false })
+    return () => node.removeEventListener('wheel', turn)
+  }, [max])
 
   function select(next: number) {
     onChange(Math.min(max, Math.max(0, next)))
@@ -371,8 +406,11 @@ function TimeWheel({ label, value, max, onChange }: {
       aria-valuetext={pad2(value)}
       onScroll={event => {
         const node = event.currentTarget
-        const next = Math.round(node.scrollTop / node.firstElementChild!.clientHeight)
-        if (next !== value) select(next)
+        const next = wheelIndex(node.scrollTop, node.firstElementChild?.clientHeight ?? 0, max)
+        if (next !== null && next !== value) {
+          fromScroll.current = next
+          select(next)
+        }
       }}
       onKeyDown={event => {
         switch (event.key) {
@@ -407,48 +445,27 @@ export function TimePickerRow({
   onChange: (time: string) => void
 }) {
   const [open, setOpen] = useState(false)
-  const [draftTime, setDraftTime] = useState(value || DEFAULT_TIME)
-  const [typed, setTyped] = useState<string | null>(null)
-  const [hour, minute] = draftTime.split(':').map(Number)
-  const [draftError, setDraftError] = useState('')
+  const beforeOpen = useRef(value)
   const wrapRef = useRef<HTMLDivElement>(null)
   const triggerRef = useRef<HTMLButtonElement>(null)
+  const invalid = !!value && !TIME_PATTERN.test(value)
+  const [hour, minute] = (invalid || !value ? DEFAULT_TIME : value).split(':').map(Number)
 
-  usePopoverDismiss(open, disabled, wrapRef, triggerRef, setOpen)
+  usePopoverDismiss(open, disabled, wrapRef, triggerRef, setOpen, () => onChange(beforeOpen.current))
 
   function toggleOpen() {
-    if (!open) {
-      setDraftTime(value || DEFAULT_TIME)
-      setTyped(null)
-      setDraftError('')
-    }
+    if (!open) beforeOpen.current = value
     setOpen(prev => !prev)
   }
 
   function selectAndClose(nextTime: string) {
     onChange(nextTime)
-    setDraftError('')
     setOpen(false)
     triggerRef.current?.focus()
   }
 
-  function changeWheel(part: number, next: number) {
-    setTyped(null)
-    setDraftError('')
-    setDraftTime(previous => {
-      const parts = previous.split(':')
-      parts[part] = pad2(next)
-      return parts.join(':')
-    })
-  }
-
   function applyDraft() {
-    const time = typed ?? draftTime
-    if (!TIME_PATTERN.test(time)) {
-      setDraftError('Enter HH:MM from 00:00 to 23:59.')
-      return
-    }
-    selectAndClose(time)
+    if (!invalid) selectAndClose(value || DEFAULT_TIME)
   }
 
   return (
@@ -460,7 +477,6 @@ export function TimePickerRow({
         disabled={disabled}
         aria-haspopup="dialog"
         aria-expanded={open}
-        aria-label="Time"
         onClick={toggleOpen}
       >
         <span className="prop-label">
@@ -468,7 +484,7 @@ export function TimePickerRow({
           Time
         </span>
         <span className="prop-value">
-          {value ? formatDisplayTime(value) : 'No time'}
+          {invalid ? 'Invalid time' : value ? formatDisplayTime(value) : 'No time'}
           <Icon name="chevronDown" size={16} />
         </span>
       </button>
@@ -488,9 +504,9 @@ export function TimePickerRow({
             <p className="picker-hint">Set a due date before saving a time.</p>
           )}
           <div className="time-wheels">
-            <TimeWheel label="Hour" value={hour} max={23} onChange={next => changeWheel(0, next)} />
+            <TimeWheel label="Hour" value={hour} max={23} onChange={next => onChange(pad2(next) + ':' + pad2(minute))} />
             <span aria-hidden="true">:</span>
-            <TimeWheel label="Minute" value={minute} max={59} onChange={next => changeWheel(1, next)} />
+            <TimeWheel label="Minute" value={minute} max={59} onChange={next => onChange(pad2(hour) + ':' + pad2(next))} />
           </div>
           <div className="time-manual">
             <input
@@ -498,15 +514,13 @@ export function TimePickerRow({
               inputMode="numeric"
               placeholder="HH:MM"
               aria-label="Exact time (HH:MM)"
-              aria-invalid={!!draftError}
-              aria-describedby={draftError ? 'time-error' : undefined}
-              value={typed ?? draftTime}
+              aria-invalid={invalid}
+              aria-describedby={invalid ? 'time-error' : undefined}
+              value={value}
               onFocus={event => event.currentTarget.select()}
               onChange={event => {
                 const next = event.target.value.replace(/^(\d{2})(\d{1,2})$/, '$1:$2')
-                setTyped(next)
-                if (TIME_PATTERN.test(next)) setDraftTime(next)
-                setDraftError('')
+                onChange(next)
               }}
               onKeyDown={event => {
                 if (event.key === 'Enter') {
@@ -522,7 +536,7 @@ export function TimePickerRow({
               Apply
             </button>
           </div>
-          {draftError && <p id="time-error" role="alert">{draftError}</p>}
+          {invalid && <p id="time-error" role="alert">{TIME_ERROR}</p>}
         </div>
       )}
     </div>
