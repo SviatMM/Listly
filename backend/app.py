@@ -37,8 +37,8 @@ DEFAULT_DB = Path(__file__).resolve().parents[1] / "data" / "todos.sqlite3"
 NO_STORE_HEADERS = {"Cache-Control": "no-store"}
 
 
-def error(status: int, code: str, message: str) -> JSONResponse:
-    return JSONResponse(status_code=status, content={"code": code, "message": message})
+def error(status: int, code: str, message: str, headers: dict[str, str] | None = None) -> JSONResponse:
+    return JSONResponse(status_code=status, content={"code": code, "message": message}, headers=headers)
 
 
 def _check_local_origin(request: Request) -> None:
@@ -119,7 +119,12 @@ def create_app(
         if request.url.path == "/api/confirmations":
             return error(422, "invalid_request", "Invalid confirmation. Request a new preview.")
         if request.url.path == "/api/settings":
-            return error(422, "invalid_request", "Check the mode, model IDs, speech language, and API key format.")
+            return error(
+                422,
+                "invalid_request",
+                "Check the mode, model IDs, speech language, and API key format.",
+                headers=NO_STORE_HEADERS,
+            )
         return error(422, "invalid_request", "Check the task fields, list and version.")
 
     @app.exception_handler(sqlite3.Error)
@@ -128,7 +133,8 @@ def create_app(
 
     @app.exception_handler(ActionError)
     async def action_error(request: Request, exc: ActionError):
-        return error(exc.status, exc.code, str(exc))
+        hdrs = NO_STORE_HEADERS if request.url.path == "/api/settings" else None
+        return error(exc.status, exc.code, str(exc), headers=hdrs)
 
     @app.exception_handler(Exception)
     async def unexpected_error(request: Request, exc: Exception):

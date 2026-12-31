@@ -23,6 +23,23 @@ MANAGED_ENV_KEYS = (
     "STT_MODEL",
     "SPEECH_LANGUAGE",
 )
+_NEEDS_QUOTES_CHARS = frozenset({" ", "\t", "#", '"', "'", "\\", "$"})
+
+
+def _unescape_double_quoted(raw: str) -> str:
+    """Symmetrically unescape \\\\ and \\\" written by write_env_file."""
+    out: list[str] = []
+    i = 0
+    n = len(raw)
+    while i < n:
+        ch = raw[i]
+        if ch == "\\" and i + 1 < n and raw[i + 1] in ("\\", '"'):
+            out.append(raw[i + 1])
+            i += 2
+            continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
 
 
 def load_env_file(path: Path) -> dict[str, str]:
@@ -41,7 +58,9 @@ def load_env_file(path: Path) -> dict[str, str]:
         if not key:
             continue
         value = raw_value.strip()
-        if len(value) >= 2 and value[0] == value[-1] and value[0] in ("'", '"'):
+        if len(value) >= 2 and value[0] == '"' and value[-1] == '"':
+            value = _unescape_double_quoted(value[1:-1])
+        elif len(value) >= 2 and value[0] == "'" and value[-1] == "'":
             value = value[1:-1]
         values[key] = value
     return values
@@ -69,7 +88,7 @@ def write_env_file(path: Path, updates: Mapping[str, str | None]) -> None:
     lines = ["# Local server-only settings managed by Listly. Never commit this file."]
     for key in ordered_keys:
         val = merged[key]
-        needs_quotes = any(ch in val for ch in (" ", "\t", "#", '"', "'"))
+        needs_quotes = any(ch in _NEEDS_QUOTES_CHARS for ch in val) or val != val.strip()
         if needs_quotes:
             escaped = val.replace("\\", "\\\\").replace('"', '\\"')
             lines.append(f'{key}="{escaped}"')
@@ -79,9 +98,12 @@ def write_env_file(path: Path, updates: Mapping[str, str | None]) -> None:
 
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp_path = path.parent / f".{path.name}.{secrets.token_hex(6)}.tmp"
-    fd = os.open(tmp_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
+    if hasattr(os, "O_NOFOLLOW"):
+        flags |= os.O_NOFOLLOW
+    fd = os.open(tmp_path, flags, 0o600)
     try:
-        os.chmod(tmp_path, 0o600)
+        os.fchmod(fd, 0o600)
         with os.fdopen(fd, "wb") as handle:
             handle.write(payload)
             handle.flush()
@@ -135,6 +157,7 @@ class Settings:
     openai_base_url: str = DEFAULT_OPENAI_BASE_URL
     model_timeout_seconds: float = DEFAULT_MODEL_TIMEOUT_SECONDS
     stt_timeout_seconds: float = DEFAULT_STT_TIMEOUT_SECONDS
+    env_overrides: tuple[str, ...] = ()
 
     def public_status(self, storage_label: str = "backend/.env") -> dict:
         """Return strictly non-secret configuration metadata for the local UI."""
@@ -150,6 +173,7 @@ class Settings:
             "llm_ready": self.action_mode == "live" and has_model_key and bool(self.model_name),
             "stt_ready": self.action_mode == "live" and has_stt_key and bool(self.stt_model),
             "storage": storage_label,
+            "env_overrides": list(self.env_overrides),
         }
 
     @classmethod
@@ -162,7 +186,12 @@ class Settings:
         if env_file is not None:
             merged.update(load_env_file(env_file))
         source = os.environ if environ is None else environ
-        merged.update({k: v for k, v in source.items()})
+        active_overrides: list[str] = []
+        for k, v in source.items():
+            if v.strip():
+                merged[k] = v
+                if k in MANAGED_ENV_KEYS:
+                    active_overrides.append(k)
 
         raw_mode = (merged.get("ACTION_MODE") or "mock").strip().lower()
         if raw_mode not in ("mock", "live"):
@@ -183,6 +212,7 @@ class Settings:
         ):
             raise ValueError("OPENAI_BASE_URL must use https:// (or localhost for local testing).")
 
+        ordered_overrides = tuple(k for k in MANAGED_ENV_KEYS if k in active_overrides)
         return cls(
             action_mode=raw_mode,  # type: ignore[arg-type]
             model_api_key=model_key,
@@ -201,6 +231,7 @@ class Settings:
                 DEFAULT_STT_TIMEOUT_SECONDS,
                 "STT_TIMEOUT_SECONDS",
             ),
+            env_overrides=ordered_overrides,
         )
 
 
@@ -261,19 +292,25 @@ class RuntimeSettings:
             )
 
             if self._env_file is not None:
-                updates: dict[str, str | None] = {
-                    "ACTION_MODE": candidate.action_mode,
-                    "MODEL_NAME": candidate.model_name,
-                    "STT_MODEL": candidate.stt_model,
-                    "SPEECH_LANGUAGE": candidate.speech_language,
-                }
+                # Persist only keys explicitly changed in this request so process-env-only
+                # values are not unintentionally written to disk on unrelated updates.
+                updates: dict[str, str | None] = {}
+                if action_mode is not None:
+                    updates["ACTION_MODE"] = candidate.action_mode
+                if update_model_name:
+                    updates["MODEL_NAME"] = candidate.model_name
+                if update_stt_model:
+                    updates["STT_MODEL"] = candidate.stt_model
+                if speech_language is not None:
+                    updates["SPEECH_LANGUAGE"] = candidate.speech_language
                 if clear_api_key:
                     updates["MODEL_API_KEY"] = None
                     updates["STT_API_KEY"] = None
                 elif api_key is not None:
                     updates["MODEL_API_KEY"] = api_key
                     updates["STT_API_KEY"] = None
-                write_env_file(self._env_file, updates)
+                if updates:
+                    write_env_file(self._env_file, updates)
 
             self._current = candidate
             return self._current.public_status(storage_label=self._storage_label)

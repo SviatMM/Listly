@@ -49,7 +49,7 @@ flowchart LR
 
 ## 04 · FastAPI і контракти
 
-`backend/main.py` читає `backend/.env` і змінні оточення через `backend/config.py` (`Settings.from_env`) та створює app. `backend/app.py` містить `create_app(path, propose_fn, settings, transcriber)`, lifespan, маршрути `/api`, перевірку локального `Origin`/`Sec-Fetch-Site` на `/api/commands` і `/api/transcribe`, і JSON-обробники помилок. `backend/providers.py` визначає протоколи `CommandProvider` і `Transcriber` та мінімальний REST-адаптер OpenAI (`httpx2`, `verify=True`, `follow_redirects=False`, без ретраїв). `backend/audio.py` потоково читає multipart у пам’яті (ліміт 5 МБ, без запису на диск) і перевіряє MIME, magic bytes та тишу PCM WAV. JSON за замовчуванням, без невідомих ключів і неявного приведення типів. Успішна відповідь 200. Нижче повний мінімальний API.
+`backend/main.py` читає `backend/.env` (або `TODO_ENV_PATH`) і змінні оточення через `backend/config.py` (`Settings.from_env` + `RuntimeSettings`) та створює app. `backend/app.py` містить `create_app(path, propose_fn, settings, transcriber, env_file)`, lifespan, маршрути `/api`, перевірку локального `Origin`/`Sec-Fetch-Site` на `/api/settings`, `/api/commands`, `/api/transcribe`, `/api/actions` і `/api/confirmations`, і JSON-обробники помилок. `backend/providers.py` визначає протоколи `CommandProvider` і `Transcriber` та мінімальний REST-адаптер OpenAI (`httpx2`, `verify=True`, `follow_redirects=False`, без ретраїв). `backend/audio.py` потоково читає multipart у пам’яті (ліміт 5 МБ, без запису на диск) і перевіряє MIME, magic bytes та тишу PCM WAV. JSON за замовчуванням, без невідомих ключів і неявного приведення типів. Успішна відповідь 200. Нижче повний мінімальний API.
 
 | Метод і шлях | Вхід | Виклик → відповідь |
 |---|---|---|

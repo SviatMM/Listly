@@ -16,6 +16,7 @@ const validSettings: ServerSettings = {
   llm_ready: false,
   stt_ready: false,
   storage: 'backend/.env',
+  env_overrides: [],
 }
 
 it('validates settings drafts and omits blank api keys when building patches', () => {

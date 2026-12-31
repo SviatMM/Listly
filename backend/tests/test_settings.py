@@ -33,6 +33,7 @@ def test_settings_lifecycle_persistence_0600_no_key_echo_and_runtime_reload(tmp_
             "llm_ready": False,
             "stt_ready": False,
             "storage": "backend/.env",
+            "env_overrides": [],
         }
         assert client.get("/api/tasks").json()["mode"] == "mock"
 
@@ -59,6 +60,7 @@ def test_settings_lifecycle_persistence_0600_no_key_echo_and_runtime_reload(tmp_
             "llm_ready": True,
             "stt_ready": True,
             "storage": "backend/.env",
+            "env_overrides": [],
         }
         assert dummy_key not in r_put.text
 
@@ -226,3 +228,43 @@ def test_transcribe_rejects_excessive_multipart_boundaries_before_full_parse(tmp
             headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
         )
         assert res.status_code == 422 and res.json()["code"] == "invalid_request"
+
+
+def test_env_file_roundtrip_special_chars_no_backslash_growth_and_env_overrides(tmp_path):
+    env_file = tmp_path / ".env"
+    env_file.write_text('OTHER_PATH="dir with space/a\\"b\\\\c"\n', encoding="utf-8")
+    special_key = 'sk-a"b\\c\'d#e$f'
+
+    initial = Settings.from_env(environ={}, env_file=env_file)
+    with TestClient(create_app(tmp_path / "rt.db", settings=initial, env_file=env_file)) as client:
+        r1 = client.put("/api/settings", json={"action_mode": "live", "api_key": special_key})
+        assert r1.status_code == 200 and special_key not in r1.text
+        # Repeated unrelated saves must NOT duplicate backslashes or corrupt quotes
+        assert client.put("/api/settings", json={"speech_language": "uk"}).status_code == 200
+        assert client.put("/api/settings", json={"speech_language": "en"}).status_code == 200
+
+    loaded = load_env_file(env_file)
+    assert loaded["MODEL_API_KEY"] == special_key
+    assert loaded["OTHER_PATH"] == 'dir with space/a"b\\c'
+    reloaded = Settings.from_env(environ={}, env_file=env_file)
+    assert reloaded.model_api_key == special_key
+
+    # Process environment overrides are reported by name ONLY (never values), and empty env vars do not wipe .env
+    overridden = Settings.from_env(
+        environ={"ACTION_MODE": "live", "MODEL_API_KEY": "sk-env-secret-999", "STT_MODEL": ""},
+        env_file=env_file,
+    )
+    assert overridden.env_overrides == ("ACTION_MODE", "MODEL_API_KEY")
+    with TestClient(create_app(tmp_path / "ovr.db", settings=overridden, env_file=tmp_path / "ovr.env")) as c2:
+        r_get = c2.get("/api/settings")
+        assert r_get.status_code == 200
+        assert r_get.json()["env_overrides"] == ["ACTION_MODE", "MODEL_API_KEY"]
+        assert "sk-env-secret-999" not in r_get.text
+        # Unrelated update does not persist process-env-only secret into ovr.env
+        assert c2.put("/api/settings", json={"speech_language": "uk"}).status_code == 200
+        assert "MODEL_API_KEY" not in load_env_file(tmp_path / "ovr.env")
+        # Error responses on /api/settings also carry Cache-Control: no-store
+        r_err = c2.put("/api/settings", json={"extra": 1})
+        assert r_err.status_code == 422 and r_err.headers.get("cache-control") == "no-store"
+        r_403 = c2.get("/api/settings", headers={"Origin": "https://evil.example"})
+        assert r_403.status_code == 403 and r_403.headers.get("cache-control") == "no-store"

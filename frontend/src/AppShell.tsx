@@ -476,10 +476,13 @@ export function AppShell() {
     try {
       const updated = await updateSettings(patch)
       setSettings(updated)
-      await refresh()
-      const message = patch.clear_api_key
+      const synced = await refresh()
+      const baseMessage = patch.clear_api_key
         ? 'Saved API key removed from the server.'
         : 'Settings saved on the server.'
+      const message = synced
+        ? baseMessage
+        : `${baseMessage} Reload the list to refresh the current mode.`
       setSettingsNotice(message)
       setNotice(message)
       setNoticeAction(null)
@@ -809,7 +812,7 @@ export function AppShell() {
     }
 
     for (const track of stream.getTracks()) {
-      track.onended = () => {
+      const handleUnexpectedEnd = () => {
         if (!voiceGuard.current.isLatest(requestId) || mediaRecorderRef.current !== recorder) return
         stopVoiceHardware()
         voiceActiveRef.current = false
@@ -820,6 +823,11 @@ export function AppShell() {
         setError('Microphone disconnected. Try again or type your command.')
         focusCommandLater()
       }
+      if (track.readyState === 'ended') {
+        handleUnexpectedEnd()
+        return
+      }
+      track.onended = handleUnexpectedEnd
     }
 
     setVoiceState('recording')

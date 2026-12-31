@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent, type ReactEventHandler, type RefObject } from 'react'
+import { useEffect, useRef, useState, type FormEvent, type ReactEventHandler, type RefObject } from 'react'
 import type { ActionMode, ServerSettings, SettingsUpdate, SpeechLanguage } from './api'
 import { Icon } from './icons'
 import { buildSettingsPatch, validateSettingsDraft } from './settingsDraft'
@@ -34,25 +34,29 @@ export function SettingsDialog({
   const [sttModel, setSttModel] = useState('')
   const [speechLanguage, setSpeechLanguage] = useState<SpeechLanguage>('auto')
   const [validationError, setValidationError] = useState('')
+  const syncedOnOpen = useRef(false)
 
   useEffect(() => {
     if (!open) {
       // Never retain typed API key in memory once the dialog closes.
+      syncedOnOpen.current = false
       setApiKey('')
       setValidationError('')
       return
     }
-    if (!settings) return
+    if (!settings || loading || syncedOnOpen.current) return
+    syncedOnOpen.current = true
     setMode(settings.action_mode)
     setModelName(settings.model_name ?? '')
     setSttModel(settings.stt_model ?? '')
     setSpeechLanguage(settings.speech_language)
-  }, [open, settings])
+  }, [open, settings, loading])
 
   const hasSavedKey = Boolean(settings?.has_model_api_key || settings?.has_stt_api_key)
   const missingItems: string[] = []
   if (settings?.action_mode === 'live') {
-    if (!settings.has_model_api_key) missingItems.push('API key')
+    if (!settings.has_model_api_key) missingItems.push('LLM API key')
+    if (!settings.has_stt_api_key && settings.has_model_api_key) missingItems.push('STT API key')
     if (!settings.model_name) missingItems.push('command model')
     if (!settings.stt_model) missingItems.push('STT model')
   }
@@ -134,7 +138,7 @@ export function SettingsDialog({
               {settings && (
                 <div className="settings-status-grid">
                   <span className="settings-chip">
-                    Key: {hasSavedKey ? 'Saved on server' : 'Not set'}
+                    Key: {settings.has_model_api_key ? 'Saved on server' : settings.has_stt_api_key ? 'STT key only' : 'Not set'}
                   </span>
                   <span className="settings-chip">
                     LLM: {settings.action_mode === 'mock' ? 'Demo mock' : settings.llm_ready ? 'Ready' : 'Not ready'}
@@ -143,6 +147,11 @@ export function SettingsDialog({
                     STT: {settings.action_mode === 'mock' ? 'Off in Demo' : settings.stt_ready ? 'Ready' : 'Not ready'}
                   </span>
                 </div>
+              )}
+              {settings && settings.env_overrides.length > 0 && (
+                <p className="settings-env-warning">
+                  Process env overrides ({settings.env_overrides.join(', ')}) apply again on server restart unless unset.
+                </p>
               )}
             </div>
 

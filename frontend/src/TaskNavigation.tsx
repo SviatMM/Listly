@@ -103,12 +103,13 @@ export function TaskNavigation({
           <button
             type="button"
             className="nav-item mobile-settings-item"
+            aria-label="Settings"
+            title="Settings"
             aria-haspopup="dialog"
             disabled={busy}
             onClick={event => onOpenSettings(event.currentTarget)}
           >
-            <Icon name="settings" />
-            <span className="nav-label">Settings</span>
+            <Icon name="settings" size={18} />
           </button>
         </div>
       </nav>

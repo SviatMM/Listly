@@ -576,6 +576,7 @@ h1 { width: fit-content; max-width: 100%; border-radius: 6px; font-size: 34px; l
   border: 1px solid var(--line);
 }
 .settings-status-summary { font-size: 13px; color: var(--ink); }
+.settings-env-warning { font-size: 12px; color: var(--overdue-ink); line-height: 1.4; }
 .settings-status-grid { display: flex; flex-wrap: wrap; gap: 6px; }
 .settings-chip {
   font-size: 12px;
@@ -1018,8 +1019,8 @@ h1 { width: fit-content; max-width: 100%; border-radius: 6px; font-size: 34px; l
   .sidebar-bottom::before { display: none; }
   .sidebar-title { margin: 0; }
   .sidebar-title button:first-child { font-size: 14px; }
-  .nav-item { white-space: nowrap; padding: 0 10px; gap: 6px; max-width: 70vw; }
-  .mobile-settings-item { display: flex; }
+  .nav-item { white-space: nowrap; padding: 0 8px; gap: 6px; max-width: 70vw; }
+  .mobile-settings-item { display: inline-flex; justify-content: center; width: 34px; padding: 0; flex: none; }
   .workspace { margin: 0; }
 }
 @media (max-width: 640px) {

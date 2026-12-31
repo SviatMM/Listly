@@ -29,6 +29,7 @@ export type ServerSettings = {
   llm_ready: boolean
   stt_ready: boolean
   storage: string
+  env_overrides: string[]
 }
 export type SettingsUpdate = {
   action_mode?: ActionMode
@@ -343,6 +344,8 @@ function isServerSettings(value: unknown): value is ServerSettings {
   if (!isRecord(value)) return false
   // Fail closed if any unexpected secret field is ever present in a server response.
   if ('api_key' in value || 'model_api_key' in value || 'stt_api_key' in value) return false
+  const validOverrides = Array.isArray(value.env_overrides) &&
+    value.env_overrides.every(item => typeof item === 'string' && /^[A-Z][A-Z0-9_]{0,63}$/.test(item))
   return (value.action_mode === 'mock' || value.action_mode === 'live') &&
     typeof value.has_model_api_key === 'boolean' &&
     typeof value.has_stt_api_key === 'boolean' &&
@@ -351,7 +354,8 @@ function isServerSettings(value: unknown): value is ServerSettings {
     (value.speech_language === 'auto' || value.speech_language === 'uk' || value.speech_language === 'en') &&
     typeof value.llm_ready === 'boolean' &&
     typeof value.stt_ready === 'boolean' &&
-    isNonEmptyString(value.storage)
+    isNonEmptyString(value.storage) &&
+    validOverrides
 }
 
 export async function readSettings(timeoutMs = DEFAULT_TIMEOUT_MS): Promise<ServerSettings> {
