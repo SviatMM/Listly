@@ -104,3 +104,14 @@ def soft_delete_todo(path: Path, list_id: int, task_id: int, version: int) -> st
             (deleted_at, task_id, list_id, version),
         ).rowcount
         return "applied" if changed == 1 else "conflict"
+
+
+def command_candidates(path: Path, list_id: int) -> list[dict] | None:
+    with connection(path) as db:
+        db.execute("BEGIN")
+        if not db.execute("SELECT 1 FROM lists WHERE id = ?", (list_id,)).fetchone():
+            return None
+        return [dict(row) for row in db.execute(
+            "SELECT id, title, version FROM todos WHERE list_id = ? "
+            "AND deleted_at IS NULL ORDER BY id", (list_id,)
+        )]

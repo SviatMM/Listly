@@ -8,6 +8,8 @@ from fastapi.responses import JSONResponse
 
 from . import store
 from .actions import ActionError, Actions
+from .commands import handle_command
+from .schemas import CommandRequest
 
 DEFAULT_DB = Path(__file__).resolve().parents[1] / "data" / "todos.sqlite3"
 
@@ -28,6 +30,8 @@ def create_app(path: Path) -> FastAPI:
 
     @app.exception_handler(RequestValidationError)
     async def invalid_request(request: Request, exc: RequestValidationError):
+        if request.url.path == "/api/commands":
+            return error(422, "invalid_request", "Enter one command (up to 500 characters) and a valid list.")
         if request.url.path == "/api/confirmations":
             return error(422, "invalid_request", "Invalid confirmation. Request a new preview.")
         return error(422, "invalid_request", "Check the task fields, list and version.")
@@ -43,6 +47,10 @@ def create_app(path: Path) -> FastAPI:
     @app.get("/api/tasks")
     def tasks():
         return store.read_snapshot(path)
+
+    @app.post("/api/commands")
+    def commands(body: CommandRequest):
+        return handle_command(body, actions)
 
     app.post("/api/actions")(actions.execute)
     app.post("/api/confirmations")(actions.confirm)
