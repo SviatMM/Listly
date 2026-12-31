@@ -1,0 +1,71 @@
+:root {
+  color-scheme: dark;
+  background: #202020;
+  color: #f2f2f2;
+  font: 15px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+* { box-sizing: border-box }
+body, h1, h2, p, ul { margin: 0 }
+#root { display: grid; grid-template-columns: clamp(206px, 20vw, 290px) 1fr; padding: 12px 12px 12px 0; min-height: 100dvh }
+aside { padding: 36px 18px }
+.brand, .selected, button, label, li span { display: flex; align-items: center; gap: 10px }
+.brand { font-size: 19px; font-weight: 650; margin-bottom: 26px }
+svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linejoin: round; stroke-linecap: round; flex: none }
+.brand svg { width: 38px; height: 38px; background: #353535; border-radius: 13px; padding: 9px }
+.selected { background: #353535; border-radius: 12px; padding: 11px 14px; font-weight: 500 }
+.selected span, label :last-child { margin-left: auto }
+main { background: #111; border-radius: 22px; min-width: 0; padding: 54px 8% }
+section { max-width: 840px; margin: auto }
+header, footer { display: flex; justify-content: space-between; align-items: center; gap: 8px }
+h1 { font-size: 34px; letter-spacing: -1.1px; line-height: 1.2; margin-bottom: 6px }
+p, span { font-size: 14px; color: #bcbcbc }
+button, input, textarea, select { font: inherit; color: inherit; background: transparent; border: 0 }
+button { font-size: 14px; font-weight: 550; padding: 9px 19px; border-radius: 24px; background: #363636; cursor: pointer; justify-content: center }
+button:hover { filter: brightness(1.16) }
+button:disabled { opacity: .6; cursor: default }
+.primary { background: #0169cc; color: white }
+:focus-visible { outline: 2px solid #79baff; outline-offset: 2px }
+[role=status] { min-height: 38px; color: #9dcaff; font-size: 14px; padding-top: 10px }
+[role=alert] { color: #ffb9af; margin: 12px 0 }
+[role=alert] button { display: inline-flex; color: white }
+.columns, li { display: grid; grid-template-columns: minmax(0,1fr) 17% 180px; align-items: center; gap: 12px; border-bottom: 1px solid #292929; padding: 14px 0 }
+.columns div { font-weight: 650 }
+.columns div span { margin-left: 10px; font-weight: 400 }
+.columns span { font-size: 13px }
+ul { list-style: none; padding: 0 }
+li { min-height: 62px; overflow-wrap: anywhere }
+li strong { font-weight: 500 }
+li p { white-space: pre-wrap; margin-top: 4px }
+li.recent { background: #122237; border-radius: 10px; box-shadow: -10px 0 #122237, 10px 0 #122237 }
+.empty { text-align: center; padding: 12vh 0 }
+.empty svg { width: 42px; height: 42px; stroke-width: 1.2; color: #aaa }
+h2 { font-size: 20px; letter-spacing: -.4px }
+.empty h2 { margin: 15px 0 5px }
+dialog { background: #242424; border: 1px solid #373737; color: inherit; width: min(500px, 94vw); max-width: 94vw; border-radius: 24px; padding: 24px; box-shadow: 0 24px 90px #0006 }
+dialog::backdrop { background: #0009 }
+dialog header { margin-bottom: 16px }
+dialog header button { background: transparent; padding: 9px }
+fieldset { border: none; padding: 0; margin: 0; min-width: 0 }
+input[name=title], textarea { padding: 12px; width: 100%; border-radius: 12px }
+input[name=title] { background: #111; font-size: 16px }
+textarea { resize: vertical; display: block; margin: 6px 0 }
+::placeholder { color: #aaa }
+label { border-top: 1px solid #363636; min-height: 50px; color: #ccc; font-size: 14px }
+label :last-child { color: #fff; text-align: right; min-width: 0 }
+footer { justify-content: flex-end; border-top: 1px solid #363636; padding-top: 20px }
+@media(max-width: 840px) {
+  #root { display: block; padding: 10px }
+  aside { padding: 3px 8px 13px }
+  .brand { margin: 0 }
+  .selected { display: none }
+  main { min-height: calc(100dvh - 74px); padding: 30px 20px }
+}
+@media(max-width: 600px) {
+  h1 { font-size: 28px }
+  .columns, li { grid-template-columns: 1fr; gap: 6px }
+  .columns > span { display: none }
+  li span { font-size: 13px }
+  dialog { padding: 17px }
+  button { padding-inline: 14px }
+  label { gap: 6px }
+}
