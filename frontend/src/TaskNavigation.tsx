@@ -18,16 +18,13 @@ export function TopBar({ demo, collapsed, toggle }: {
   return (
     <header className="topbar">
       <div className="window-tools">
-        <span className="dots" aria-hidden="true" />
         <button type="button" aria-label="Toggle sidebar" aria-expanded={!collapsed}
           aria-controls="sidebar" onClick={toggle}>
           <Icon name="panel" size={21} />
         </button>
-        <Inactive icon="chevronLeft" label="Back" />
-        <Inactive icon="chevronRight" label="Forward" />
       </div>
       <div className="command-island" role="group" aria-label="Task commands unavailable" aria-disabled="true">
-        <Icon name="waveform" size={26} />
+        <Icon name="waveform" size={20} />
         <span>Type a task or speak</span>
         <Inactive icon="plus" label="Attach" />
         <Inactive icon="mic" label="Dictate" />

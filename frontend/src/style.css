@@ -22,8 +22,7 @@
   --status-surface: rgba(157, 202, 255, 0.11);
   --status-border: rgba(157, 202, 255, 0.28);
   --overdue-ink: #ffb673;
-  --recent-bg: #122237;
-  --recent-border: rgba(121, 186, 255, 0.34);
+  --topbar-height: 48px;
   --hover-subtle: rgba(255, 255, 255, 0.06);
   --shadow-popover: 0 16px 40px rgba(0, 0, 0, 0.52), 0 0 0 1px var(--line-strong);
   --radius-popover: 14px;
@@ -123,8 +122,8 @@ button { padding: 0; }
 }
 
 .topbar {
-  height: 68px;
-  padding: 0 22px;
+  height: var(--topbar-height);
+  padding: 0 12px;
   justify-content: space-between;
   color: var(--ink-2);
 }
@@ -141,33 +140,26 @@ button { padding: 0; }
 .window-tools button:disabled, .icon-rail button:disabled, .sidebar-title button:disabled, .filter { opacity: .8; }
 .window-tools button:enabled:hover, .dialog-close:hover, .row-actions button:enabled:hover,
 .nav-item:enabled:not([aria-current]):hover, .sidebar-title button:enabled:hover { background: var(--bg-hover); }
-.dots {
-  width: 12px;
-  height: 12px;
-  background: #666;
-  box-shadow: -20px 0 #666, 20px 0 #666;
-  border-radius: 50%;
-  margin: 0 39px 0 15px;
-}
-.dots + button { margin-right: 16px; }
 .command-island {
   position: absolute;
   left: 50%;
   transform: translateX(-50%);
-  width: min(480px, 100% - 456px);
-  height: 44px;
-  border-radius: 22px;
+  width: min(480px, 100% - 330px);
+  height: 34px;
+  font-size: 13px;
+  border-radius: 17px;
   background: var(--bg-canvas);
-  padding: 0 6px 0 19px;
+  padding: 0 4px 0 14px;
 }
 .command-island span:first-of-type {
-  margin-left: 13px;
+  margin-left: 10px;
   border-left: 1px solid var(--bg-active);
-  padding-left: 15px;
-  line-height: 18px;
+  padding-left: 12px;
+  line-height: 16px;
   flex: 1;
 }
-.command-island button { width: 32px; height: 32px; opacity: 1; }
+.command-island button { width: 26px; height: 26px; opacity: 1; }
+.command-island button svg { width: 16px; height: 16px; }
 .command-island button:last-of-type { background: var(--bg-active); border-radius: 50%; }
 .demo-badge {
   position: absolute;
@@ -184,7 +176,7 @@ button { padding: 0; }
 /* Keep dialogs and the workspace on the same horizontal axis. */
 .shell-body {
   display: flex;
-  height: calc(100dvh - 68px);
+  height: calc(100dvh - var(--topbar-height));
   padding: 0 10px 10px 0;
 }
 .icon-rail, #sidebar { display: flex; flex-direction: column; padding: 21px 10px 14px; }
@@ -229,7 +221,7 @@ button { padding: 0; }
 .workspace-inner { max-width: 842px; margin: auto; }
 .workspace-header { gap: 12px; min-height: 66px; }
 .workspace-title-block { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-h1 { font-size: 34px; line-height: 42px; font-weight: 600; letter-spacing: -.025em; }
+h1 { width: fit-content; max-width: 100%; border-radius: 6px; font-size: 34px; line-height: 42px; font-weight: 600; letter-spacing: -.025em; }
 .workspace-subtitle { margin-top: 4px; font-size: 15px; line-height: 20px; color: var(--ink-2); }
 .primary-button, .secondary-button {
   display: inline-flex;
@@ -320,7 +312,11 @@ h1 { font-size: 34px; line-height: 42px; font-weight: 600; letter-spacing: -.025
 .task-list { list-style: none; padding: 0; }
 .task-row { min-height: 59px; padding: 6px 0; }
 .task-row:hover { background: #191919; }
-.task-row.is-recent { background: var(--recent-bg); box-shadow: inset 0 0 0 1px var(--recent-border); }
+.task-row.is-recent {
+  background: var(--hover-subtle);
+  border-radius: var(--radius-row);
+  box-shadow: -3px 0 var(--status-ink);
+}
 .task-row.is-complete .task-title { color: var(--ink-3); text-decoration: line-through; }
 .task-main { min-width: 0; gap: 11px; padding: 0 12px 0 2px; }
 .task-text { min-width: 0; overflow-wrap: anywhere; }
@@ -871,7 +867,7 @@ h1 { font-size: 34px; line-height: 42px; font-weight: 600; letter-spacing: -.025
 @media (max-width: 1000px) {
   .app:not(.collapsed) { --offset: 240px; }
   .workspace { padding: 28px 22px; }
-  .dots, .window-tools button:disabled { display: none; }
+  .window-tools button:disabled { display: none; }
   .command-island { width: min(480px, 100% - 170px); }
   .columns, .task-row, [data-view] :is(.columns, .task-row) {
     grid-template-columns: minmax(0, 1fr) 100px 105px 24px;
@@ -891,8 +887,7 @@ h1 { font-size: 34px; line-height: 42px; font-weight: 600; letter-spacing: -.025
   .workspace { margin: 0; }
 }
 @media (max-width: 640px) {
-  .topbar { padding: 0 8px; height: 60px; }
-  .shell-body { height: calc(100dvh - 60px); }
+  .topbar { padding: 0 8px; }
   .command-island { left: 48px; transform: none; width: calc(100% - 116px); font-size: 12px; padding-left: 10px; }
   .command-island span:first-of-type { padding-left: 7px; margin-left: 7px; }
   .command-island button { flex: none; }
@@ -917,6 +912,10 @@ h1 { font-size: 34px; line-height: 42px; font-weight: 600; letter-spacing: -.025
   .dialog-header, .dialog-footer { padding-inline: 18px; }
   .dialog-footer button:last-child { min-width: 0; }
   .prop-clear { width: 32px; height: 32px; }
+}
+@media (max-width: 340px) {
+  .command-island > svg { display: none; }
+  .command-island span:first-of-type { margin: 0; padding: 0; border: 0; }
 }
 @media (max-height: 740px) {
   .app-dialog { overflow: auto; }
