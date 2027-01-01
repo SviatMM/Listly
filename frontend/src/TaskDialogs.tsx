@@ -55,7 +55,7 @@ export function CreateTaskDialog({
     >
       <form onSubmit={onSubmit} noValidate>
         <div className="dialog-header">
-          <h2 id="create-task-heading">{reviewTitle ? 'Review task title' : 'New task'}</h2>
+          <h2 id="create-task-heading">{reviewTitle ? draft.dueDate ? 'Review task' : 'Review task title' : 'New task'}</h2>
           <button
             type="button"
             className="dialog-close"

@@ -1,5 +1,6 @@
 """Command interpreter boundary. Only the server turns an untrusted proposal into an action."""
 from collections.abc import Callable
+from datetime import date, timedelta
 import re
 from typing import Any
 import unicodedata
@@ -372,12 +373,46 @@ def _bounded_provider_candidates(
     return selected
 
 
+TOMORROW = re.compile(r"\b(?:завтра|tomorrow)\b", re.I)
+CREATE_PREFIX = re.compile(
+    r"^(?:(?:напиши|додай|створи|запиши)(?: (?:таску|задачу|завдання))?(?:,? що мені)?"
+    r"|(?:add|create)(?: (?:a )?task)?) ", re.I,
+)
+DEADLINE = re.compile(
+    r"\b(?:завтра|tomorrow) (?:о |об |в |у |at )?([01]?[0-9]|2[0-3])[: ]([0-5][0-9])(?= |$)", re.I,
+)
+
+
+def _tomorrow_task(body: CommandRequest) -> CreateTodo | None:
+    """One local calendar day, one explicit time, one title. Never infer a write."""
+    if not body.local_date or len(body.text.splitlines()) != 1:
+        return None
+    text = " ".join(body.text.split()).rstrip(".")
+    rest = CREATE_PREFIX.sub("", text)
+    match = DEADLINE.search(rest)
+    if not match or (match.start() and (text == rest or match.end() != len(rest))):
+        return None
+    title = (rest[:match.start()] or rest[match.end():]).strip()
+    title = re.sub(r"^(?:треба|потрібно|i need to) ", "", title, flags=re.I)
+    if (not title or not any(c.isalpha() for c in title)
+            or re.search(r"[0-9#№;:!?|]|\b(?:am|pm|or|або|and|then|і|та|потім|напиши)\b", title, re.I)
+            or SCHEDULE.search(title) or BULK_COMMAND.search(title) or EXCLUSION_PATTERN.search(title)
+            or any(word in NATURAL_VERBS for word in _word_tokens(title))):
+        return None
+    return CreateTodo(
+        action="create_todo", title=title,
+        due_date=(date.fromisoformat(body.local_date) + timedelta(days=1)).isoformat(),
+        due_time=f"{int(match[1]):02d}:{match[2]}",
+    )
+
+
 def _handle_live_command(
     body: CommandRequest,
     actions: Actions,
     rows: list[dict],
     provider: CommandProvider | ProposeFn | None,
     instructions: str,
+    scheduled: CreateTodo | None = None,
 ) -> dict:
     clarify = {"kind": "clarify", "candidates": []}
     if len(body.text.splitlines()) > 1 or ";" in body.text:
@@ -440,7 +475,7 @@ def _handle_live_command(
                 return clarify
             raw = provider.propose(cleaned_text, [], instructions=instructions)
         else:
-            minimal_candidates = _bounded_provider_candidates(cleaned_text, rows, explicit_id=explicit_id)
+            minimal_candidates = _bounded_provider_candidates(cleaned_text, [] if scheduled else rows, explicit_id=explicit_id)
             raw = _invoke_provider(provider, cleaned_text, minimal_candidates)
     except ActionError:
         raise
@@ -474,6 +509,12 @@ def _handle_live_command(
         title_tokens = _word_tokens(proposal.title)
         if not title_tokens or not _contains_subsequence(payload_tokens, title_tokens):
             return clarify
+        if scheduled:
+            if normalize(proposal.title) != normalize(scheduled.title):
+                return clarify
+            title = proposal.styled_title if isinstance(proposal, StyledCreateProposal) else scheduled.title
+            return {"kind": "draft", "list_id": body.list_id, "title": title,
+                    "due_date": scheduled.due_date, "due_time": scheduled.due_time}
         if isinstance(proposal, StyledCreateProposal):
             # A translation cannot be verified by substring. Only the manual form can commit it.
             return {"kind": "draft", "list_id": body.list_id, "title": proposal.styled_title}
@@ -558,6 +599,16 @@ def handle_command(
     rows = store.command_candidates(actions.path, body.list_id)
     if rows is None:
         raise ActionError(404, "not_found", "The selected list does not exist.")
+    if TOMORROW.search(body.text):
+        scheduled = _tomorrow_task(body)
+        if not scheduled:
+            return {"kind": "clarify", "candidates": []}
+        if mode == "live":
+            # Only the verified title crosses the provider boundary, never local dates or task IDs.
+            create = body.model_copy(update={"text": "Add " + scheduled.title})
+            return _handle_live_command(create, actions, rows, provider, instructions, scheduled)
+        return {"kind": "draft", "list_id": body.list_id, "title": scheduled.title,
+                "due_date": scheduled.due_date, "due_time": scheduled.due_time}
     if mode == "live":
         return _handle_live_command(body, actions, rows, provider, instructions)
     return _handle_mock_command(body, actions, rows, provider)

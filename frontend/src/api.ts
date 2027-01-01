@@ -268,7 +268,7 @@ export async function resolveDelete(
 
 export type Candidate = Pick<Todo, 'id' | 'title' | 'version'>
 export type Clarification = { kind: 'clarify'; action?: TaskAction; candidates: Candidate[] }
-type TitleDraft = { kind: 'draft'; title: string; list_id: number }
+type TitleDraft = { kind: 'draft'; title: string; list_id: number; due_date?: string; due_time?: string }
 type CommandResult = TitleDraft | AppliedCreate | AppliedTask | UnchangedTask | DeletePreview | Clarification
 
 function isTaskAction(value: unknown): value is TaskAction {
@@ -279,16 +279,23 @@ export async function sendCommand(
   listId: number,
   text: string,
   timeoutMs = DEFAULT_TIMEOUT_MS,
+  localDate?: string,
 ): Promise<CommandResult> {
   const result = await requestJson('/api/commands', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ list_id: listId, text }),
+    body: JSON.stringify({ list_id: listId, text, local_date: localDate }),
   }, timeoutMs)
   if (result.kind === 'draft') {
     if (result.list_id !== listId || !isNonEmptyString(result.title) || Array.from(result.title).length > 500 ||
-      /[\x00-\x1f\x7f\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/.test(result.title) ||
-      Object.keys(result).length !== 3) throw new TypeError('Invalid title suggestion.')
+      /[\x00-\x1f\x7f\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/.test(result.title)) throw new TypeError('Invalid title suggestion.')
+    if (localDate) {
+      if (Object.keys(result).length !== 5 || !isCalendarDate(result.due_date) ||
+        typeof result.due_time !== 'string' || !/^([01]\d|2[0-3]):[0-5]\d$/.test(result.due_time) ||
+        Date.parse(result.due_date) - Date.parse(localDate) !== 86400000) throw new TypeError('Invalid deadline.')
+      return { kind: 'draft', list_id: listId, title: result.title, due_date: result.due_date, due_time: result.due_time }
+    }
+    if (Object.keys(result).length !== 3) throw new TypeError('Invalid title suggestion.')
     return { kind: 'draft', list_id: listId, title: result.title }
   }
   if (result.kind === 'clarify' && Array.isArray(result.candidates)) {
@@ -308,7 +315,7 @@ export async function sendCommand(
       return result as Clarification
     }
   }
-  if (isPositiveInt(result.id)) {
+  if (!localDate && isPositiveInt(result.id)) {
     if (result.kind === 'unchanged' &&
         (result.action === undefined || result.action === 'complete_todo') &&
         (result.list_id === undefined || result.list_id === listId)) {

@@ -53,7 +53,7 @@ export function TaskIsland({
       <input ref={inputRef} value={text} disabled={!listName} readOnly={busy} hidden={voiceActive}
         aria-label={`Task command in ${listName ?? 'current list'}`}
         placeholder={`Type a task in ${listName ?? 'Inbox'}`}
-        title="Try Add tea, Complete tea or Delete tea. Press Enter to send."
+        title="Enter one command, such as “Add tea tomorrow at 11:00”. Press Enter to send."
         maxLength={500} autoComplete="off" enterKeyHint="send"
         onChange={event => onEdit(event.target.value)} />
 

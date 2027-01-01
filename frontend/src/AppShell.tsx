@@ -909,16 +909,17 @@ export function AppShell() {
       if (choice && (!choices?.action || !currentCandidate(choice))) {
         throw new Error('The list changed. Check the tasks and send the command again.')
       }
+      const tomorrow = /(?:^|[^\p{L}\d_])(завтра|tomorrow)(?:$|[^\p{L}\d_])/iu.exec(command)
       const result = choice && choices?.action
         ? await applyTaskAction(listId, choice.version, choices.action, choice.id)
-        : await sendCommand(listId, command.trim())
+        : await sendCommand(listId, command.trim(), undefined, tomorrow ? getLocalIsoDate() : undefined)
       if (result.kind === 'draft') {
         if (hasUnconfirmedDraft) {
           islandError('Review the previous draft in Add task before creating a new task.')
           return
         }
         setFormError('')
-        setDraft({ ...makeEmptyDraft(listId, ''), title: result.title })
+        setDraft({ ...makeEmptyDraft(listId, result.due_date ?? ''), title: result.title, dueTime: result.due_time ?? '' })
         setReviewTitle(true)
         return
       }
@@ -926,6 +927,9 @@ export function AppShell() {
         setChoices(result)
         hint(result.candidates.length
           ? 'Choose the task you meant.'
+          : tomorrow ? /завтра/i.test(command)
+            ? 'Уточніть одну задачу й час, наприклад «Завтра о 11:00 піти в зал».'
+            : 'Specify one task and time, for example “Tomorrow at 11:00 go to the gym”.'
           : 'Please specify one task and what you want to do with it.')
         return
       }

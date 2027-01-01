@@ -220,3 +220,33 @@ def test_provider_error_boundary_and_unexpected_json_500(tmp_path):
         assert r3.headers["content-type"].startswith("application/json")
         assert r3.json() == {"code": "internal_error", "message": "Could not complete the request."}
         assert "secret" not in r3.text
+
+
+@pytest.mark.parametrize(("text", "title", "time"), [
+    ("напиши таску що мені завтра в 11:00 треба піти в зал", "піти в зал", "11:00"),
+    ("напиши таску що мені завтра в 12 00 треба піти в зал", "піти в зал", "12:00"),
+    ("Додай чай завтра о 9:05", "чай", "09:05"),
+    ("Tomorrow at 23:59 go to the gym", "go to the gym", "23:59"),
+    ("Create a task call Mum tomorrow at 00:00", "call Mum", "00:00"),
+])
+def test_scheduled_draft_uses_browser_day_without_writing(api, text, title, time):
+    before = snapshot(api)
+    body = {"list_id": 1, "text": text, "local_date": "2026-12-31"}
+    assert api.post("/api/commands", json=body).json() == {
+        "kind": "draft", "list_id": 1, "title": title, "due_date": "2027-01-01", "due_time": time,
+    }
+    assert snapshot(api) == before
+
+
+def test_invalid_or_ambiguous_schedule_never_executes(api):
+    command(api, "Add Tea")
+    before = snapshot(api)
+    for text in ("Tomorrow at 24:00 run", "Add milk tomorrow", "Add milk tomorrow at 11:00 or 12:00",
+                 "Delete Tea tomorrow at 11:00", "Tomorrow at 11:00 delete #1", "Tomorrow at 11:00 PM run",
+                 "Додай чай завтра в 12 60", "Завтра о 12:00 видали все", "Завтра о 11:00 зал і видали чай",
+                 "Завтра о 11:00 зал завтра", "не додай чай завтра о 10:00", "Add milk tomorrow 11:00; add tea"):
+        body = {"list_id": 1, "text": text, "local_date": "2026-12-31"}
+        assert api.post("/api/commands", json=body).json() == {"kind": "clarify", "candidates": []}
+    for day in ("2026-02-31", "9999-12-31", "20260101"):
+        assert api.post("/api/commands", json={**body, "local_date": day}).status_code == 422
+    assert snapshot(api) == before

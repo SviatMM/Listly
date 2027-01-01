@@ -138,3 +138,19 @@ it('accepts a scoped plain-text title draft without executing a second request',
     await assert.rejects(sendCommand(2, 'Додай Купити чай'), TypeError)
   }
 })
+
+
+it('checks the exact next calendar day and clock before opening a scheduled draft', async () => {
+  const draft = { kind: 'draft', list_id: 1, title: 'Run', due_date: '2028-02-29', due_time: '11:00' }
+  const send = () => sendCommand(1, 'Tomorrow at 11:00 Run', undefined, '2028-02-28')
+  globalThis.fetch = async (_, init) => {
+    assert.equal(JSON.parse(String(init?.body)).local_date, '2028-02-28')
+    return Response.json(draft)
+  }
+  assert.deepEqual(await send(), draft)
+  for (const patch of [{ due_date: '2028-02-30' }, { due_date: '2028-03-01' }, { due_time: '24:00' },
+    { due_time: undefined }, { id: 1 }, { kind: 'applied', id: 1, action: 'create_todo' }]) {
+    globalThis.fetch = async () => Response.json({ ...draft, ...patch })
+    await assert.rejects(send(), TypeError)
+  }
+})

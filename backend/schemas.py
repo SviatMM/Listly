@@ -118,6 +118,15 @@ class CommandRequest(BaseModel):
     text: str = Field(min_length=1, max_length=MAX_COMMAND_LENGTH)
     list_id: int = Field(gt=0, le=2**63 - 1)
 
+    local_date: str | None = Field(None, pattern=r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
+
+    @field_validator("local_date")
+    @classmethod
+    def validate_local_date(cls, value: str | None) -> str | None:
+        if value is not None and date.fromisoformat(value) == date.max:
+            raise ValueError("No following day.")
+        return value
+
     @field_validator("text")
     @classmethod
     def validate_text(cls, value: str) -> str:

@@ -333,7 +333,7 @@ def test_live_mode_blocks_bulk_compound_hallucination_injection_and_duplicates(t
         next_proposal = {"kind": "action", "action": "create_todo", "title": "Hacked", "id": None}
         assert client.post("/api/commands", json={"list_id": 1, "text": "Додай Купити молоко"}).json()["kind"] == "clarify"
 
-        # Scheduling on create blocked (no silent date loss)
+        # Without a browser date, scheduling cannot silently drop the deadline
         next_proposal = {"kind": "action", "action": "create_todo", "title": "Купити молоко", "id": None}
         assert client.post("/api/commands", json={"list_id": 1, "text": "Додай Купити молоко завтра о 15:00"}).json()["kind"] == "clarify"
 
@@ -1028,3 +1028,25 @@ def test_openai_config_headers_schema_stt_connect_error_and_zero_key_leak(tmp_pa
 
         assert llm_calls == 3 and stt_calls == 3
         assert dummy_key not in caplog.text
+
+
+def test_scheduled_live_create_is_grounded_and_review_only(tmp_path):
+    proposal = dict(kind="action", action="create_todo", title="піти в зал", id=None)
+    calls = []
+
+    def handler(request):
+        calls.append(json.loads(json.loads(request.content)["input"][1]["content"]))
+        return httpx2.Response(200, json=make_responses_payload(proposal))
+
+    with TestClient(make_live_client(tmp_path, llm_handler=handler)) as client:
+        before = client.get("/api/tasks").json()
+        body = {"text": "напиши таску що мені завтра в 11:00 треба піти в зал",
+                "local_date": "2028-02-28", "list_id": 1}
+        assert client.post("/api/commands", json=body).json() == {
+            "kind": "draft", "list_id": 1, "title": "піти в зал", "due_date": "2028-02-29", "due_time": "11:00"}
+        assert calls == [{"command": "Add піти в зал", "candidates": []}]
+        proposal["title"] = "зал"
+        assert client.post("/api/commands", json=body).json()["kind"] == "clarify"
+        proposal.update(action="delete_todo", title=None, id=1)
+        assert client.post("/api/commands", json=body).json()["kind"] == "clarify"
+        assert client.get("/api/tasks").json() == before
