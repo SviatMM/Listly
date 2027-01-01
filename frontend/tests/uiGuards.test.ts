@@ -2,9 +2,12 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { readTasks, type Snapshot } from '../src/api.ts'
 import {
+  buildClarifyContext,
   createLatestRequestGuard,
   formatRecoveryError,
+  isIndependentIntentText,
   isReloadDisabled,
+  MAX_CLARIFY_TURNS,
   nextPendingClarify,
   restoreFocus,
   runLatestRefresh,
@@ -299,56 +302,127 @@ test('formatRecoveryError keeps HTTP status and timeout context without hiding e
   )
 })
 
-test('nextPendingClarify enforces strict 1-turn limit and code-point safe truncation', () => {
-  // First live clarify with no candidates opens a single bounded clarify turn.
+test('nextPendingClarify accumulates bounded multi-turn context in Demo and Live and resets on list/intent change', () => {
+  // Code-point safe truncation (never splits a UTF-16 surrogate pair)
   const emojiText = 'a'.repeat(499) + '🏃‍♂️extra'
   const first = nextPendingClarify({
     mode: 'live',
     candidateCount: 0,
-    hadActiveClarify: false,
     listId: 1,
     submittedText: emojiText,
     question: '11:00 AM or 11:00 PM?',
   })
   assert.ok(first)
   assert.equal(Array.from(first.previousCommand).length, 500)
-  // Must never produce a lone UTF-16 surrogate pair half.
   assert.equal(first.previousCommand.isWellFormed(), true)
   assert.equal(first.previousCommand.endsWith('🏃'), true)
+  assert.equal(first.turnCount, 1)
 
-  // Second consecutive clarify terminates the 1-turn context instead of chaining into chat.
+  // Multi-turn accumulation for the same unfinished task works in Demo (mock) and Live
+  const demoTurn1 = nextPendingClarify({
+    mode: 'mock',
+    candidateCount: 0,
+    listId: 1,
+    submittedText: 'піти в зал',
+    question: 'На котру годину?',
+  })
+  assert.deepEqual(demoTurn1, {
+    listId: 1,
+    previousCommand: 'піти в зал',
+    fragments: ['піти в зал'],
+    question: 'На котру годину?',
+    turnCount: 1,
+  })
+  assert.deepEqual(buildClarifyContext(demoTurn1, 1, 'за півтори години'), {
+    previous_command: 'піти в зал',
+    question: 'На котру годину?',
+  })
+
+  // Second turn appends fragment and sends fragments array
+  const demoTurn2 = nextPendingClarify({
+    mode: 'mock',
+    candidateCount: 0,
+    previous: demoTurn1,
+    listId: 1,
+    submittedText: 'завтра',
+    question: 'О котрій годині?',
+  })
+  assert.ok(demoTurn2)
+  assert.deepEqual(demoTurn2.fragments, ['піти в зал', 'завтра'])
+  assert.equal(demoTurn2.turnCount, 2)
+  assert.deepEqual(buildClarifyContext(demoTurn2, 1, 'о 10:00'), {
+    previous_command: 'піти в зал завтра',
+    question: 'О котрій годині?',
+    fragments: ['піти в зал', 'завтра'],
+  })
+
+  // List switch discards pending clarify context immediately
+  assert.equal(buildClarifyContext(demoTurn2, 2, 'о 10:00'), undefined)
+  const switchedListTurn = nextPendingClarify({
+    mode: 'mock',
+    candidateCount: 0,
+    previous: demoTurn2,
+    listId: 2,
+    submittedText: 'купити хліб',
+    question: 'Коли?',
+  })
+  assert.ok(switchedListTurn)
+  assert.deepEqual(switchedListTurn.fragments, ['купити хліб'])
+  assert.equal(switchedListTurn.turnCount, 1)
+
+  // New independent command drops prior context instead of mixing tasks
+  assert.equal(isIndependentIntentText('за півтори години'), false)
+  assert.equal(isIndependentIntentText('in 90 minutes'), false)
+  assert.equal(isIndependentIntentText('Додай купити молоко'), true)
+  assert.equal(isIndependentIntentText('Заверши Чай'), true)
+  assert.equal(isIndependentIntentText('Delete #3'), true)
+  assert.equal(buildClarifyContext(demoTurn2, 1, 'Додай купити молоко'), undefined)
+  assert.equal(buildClarifyContext(demoTurn2, 1, 'Заверши Чай'), undefined)
+
+  // Strict bounded turn cap (never accumulates unbounded chat history)
+  let current = demoTurn1
+  for (let turn = 2; turn <= MAX_CLARIFY_TURNS; turn += 1) {
+    current = nextPendingClarify({
+      mode: 'live',
+      candidateCount: 0,
+      previous: current,
+      listId: 1,
+      submittedText: `detail ${turn}`,
+      question: 'Clarify?',
+    })
+    assert.ok(current)
+    assert.equal(current.turnCount, turn)
+  }
   assert.equal(
     nextPendingClarify({
       mode: 'live',
       candidateCount: 0,
-      hadActiveClarify: true,
+      previous: current,
       listId: 1,
-      submittedText: 'still unsure',
-      question: 'Could you clarify?',
+      submittedText: 'too many turns',
+      question: 'Clarify?',
     }),
     null,
   )
 
-  // Demo mode and candidate-selection clarifies do not arm pendingClarify.
-  assert.equal(
-    nextPendingClarify({
-      mode: 'mock',
-      candidateCount: 0,
-      hadActiveClarify: false,
-      listId: 1,
-      submittedText: 'add milk',
-      question: 'Which task?',
-    }),
-    null,
-  )
+  // Candidate-selection clarifies and undefined mode never arm pendingClarify
   assert.equal(
     nextPendingClarify({
       mode: 'live',
       candidateCount: 2,
-      hadActiveClarify: false,
       listId: 1,
       submittedText: 'complete tea',
       question: 'Which task?',
+    }),
+    null,
+  )
+  assert.equal(
+    nextPendingClarify({
+      mode: undefined,
+      candidateCount: 0,
+      listId: 1,
+      submittedText: 'піти в зал',
+      question: 'When?',
     }),
     null,
   )

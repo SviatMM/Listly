@@ -2,6 +2,7 @@ from datetime import date
 import re
 from typing import Any, Literal, Self
 import unicodedata
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -10,6 +11,9 @@ MAX_LIST_NAME_LENGTH = 80
 MAX_DESCRIPTION_LENGTH = 4000
 MAX_COMMAND_LENGTH = 500
 MAX_CLARIFY_QUESTION = 160
+MAX_CLARIFY_FRAGMENTS = 4
+MAX_CLARIFY_TOTAL_CHARS = 1000
+MAX_LOCAL_TIMEZONE_LENGTH = 64
 MAX_TOKEN_LENGTH = 128
 MAX_API_KEY_LENGTH = 256
 MAX_MODEL_NAME_LENGTH = 128
@@ -30,6 +34,21 @@ def check_local_date(value: str | None) -> str | None:
     if value is not None and date.fromisoformat(value) == date.max:
         raise ValueError("No following day.")
     return value
+
+
+def check_local_timezone(value: str | None) -> str | None:
+    if value is None:
+        return None
+    if _has_surrogate(value) or _FORBIDDEN_CMD_CHARS.search(value) or len(value.splitlines()) > 1:
+        raise ValueError("Invalid local timezone.")
+    cleaned = value.strip()
+    if not cleaned or len(cleaned) > MAX_LOCAL_TIMEZONE_LENGTH:
+        raise ValueError("Invalid local timezone.")
+    try:
+        ZoneInfo(cleaned)
+    except (ZoneInfoNotFoundError, ValueError):
+        raise ValueError("Invalid local timezone.") from None
+    return cleaned
 
 
 def clean_clarify_question(value: Any) -> str | None:
@@ -165,6 +184,7 @@ class ClarifyContext(BaseModel):
 
     previous_command: str = Field(max_length=MAX_COMMAND_LENGTH)
     question: str = Field(min_length=1, max_length=MAX_CLARIFY_QUESTION)
+    fragments: list[str] | None = Field(None, min_length=1, max_length=MAX_CLARIFY_FRAGMENTS)
 
     @field_validator("previous_command")
     @classmethod
@@ -172,6 +192,30 @@ class ClarifyContext(BaseModel):
         if _has_surrogate(value) or _FORBIDDEN_CMD_CHARS.search(value) or len(value.splitlines()) > 1:
             raise ValueError("Invalid prior command context.")
         return value.strip()
+
+    @field_validator("fragments")
+    @classmethod
+    def validate_fragments(cls, value: list[str] | None) -> list[str] | None:
+        if value is None:
+            return None
+        cleaned_list: list[str] = []
+        total = 0
+        for item in value:
+            if (
+                _has_surrogate(item)
+                or _FORBIDDEN_CMD_CHARS.search(item)
+                or len(item.splitlines()) > 1
+                or len(item) > MAX_COMMAND_LENGTH
+            ):
+                raise ValueError("Invalid prior command context.")
+            cleaned = item.strip()
+            if not cleaned:
+                raise ValueError("Invalid prior command context.")
+            total += len(cleaned)
+            if total > MAX_CLARIFY_TOTAL_CHARS:
+                raise ValueError("Clarification context is too long.")
+            cleaned_list.append(cleaned)
+        return cleaned_list
 
     @field_validator("question")
     @classmethod
@@ -188,12 +232,19 @@ class CommandRequest(BaseModel):
     text: str = Field(min_length=1, max_length=MAX_COMMAND_LENGTH)
     list_id: int = Field(gt=0, le=2**63 - 1)
     local_date: str | None = Field(None, pattern=r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
+    local_time: str | None = Field(None, pattern=r"^([01][0-9]|2[0-3]):[0-5][0-9]$")
+    local_timezone: str | None = Field(None, max_length=MAX_LOCAL_TIMEZONE_LENGTH)
     clarify_context: ClarifyContext | None = None
 
     @field_validator("local_date")
     @classmethod
     def validate_local_date(cls, value: str | None) -> str | None:
         return check_local_date(value)
+
+    @field_validator("local_timezone")
+    @classmethod
+    def validate_local_timezone(cls, value: str | None) -> str | None:
+        return check_local_timezone(value)
 
     @field_validator("text")
     @classmethod

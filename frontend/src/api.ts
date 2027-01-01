@@ -317,7 +317,7 @@ export async function resolveDelete(
 }
 
 export type Candidate = Pick<Todo, 'id' | 'title' | 'version'>
-export type ClarifyContext = { previous_command: string; question: string }
+export type ClarifyContext = { previous_command: string; question: string; fragments?: string[] }
 export type Clarification = { kind: 'clarify'; action?: CommandAction; candidates: Candidate[]; question?: string }
 type TitleDraft = { kind: 'draft'; title: string; list_id: number; due_date?: string; due_time?: string }
 type CommandResult = TitleDraft | AppliedCreate | AppliedTask | UnchangedTask | DeletePreview | Clarification
@@ -396,6 +396,8 @@ export async function sendFileCommand(
   localDate?: string,
   clarifyContext?: ClarifyContext,
   lang: InterfaceLanguage = 'en',
+  localTime?: string,
+  localTimezone?: string,
 ): Promise<TitleDraft | Clarification> {
   const error = fileSelectionError(files, lang)
   if (error || !files.length) throw new Error(error ?? getMessages(lang).files.chooseToSend)
@@ -410,6 +412,8 @@ export async function sendFileCommand(
       text: text.trim(),
       files: uploads,
       local_date: localDate,
+      local_time: localTime,
+      local_timezone: localTimezone,
       clarify_context: clarifyContext,
     }),
   }, FILE_COMMAND_TIMEOUT_MS)
@@ -429,6 +433,8 @@ export async function sendCommand(
   localDate?: string,
   clarifyContext?: ClarifyContext,
   permissions: PermissionMode = 'limited',
+  localTime?: string,
+  localTimezone?: string,
 ): Promise<CommandResult> {
   const result = await requestJson('/api/commands', {
     method: 'POST',
@@ -437,6 +443,8 @@ export async function sendCommand(
       list_id: listId,
       text,
       local_date: localDate,
+      local_time: localTime,
+      local_timezone: localTimezone,
       clarify_context: clarifyContext,
     }),
   }, timeoutMs)

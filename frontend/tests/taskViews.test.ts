@@ -11,6 +11,8 @@ import {
   formatUpcomingHeading,
   getListViewId,
   getLocalIsoDate,
+  getLocalIsoTime,
+  getLocalTimezone,
   isOverdue,
   parseIsoDateParts,
   searchTasks,
@@ -45,6 +47,10 @@ describe('date helpers', () => {
     const localDate = new Date(2026, 11, 31, 0, 15, 0)
     assert.equal(getLocalIsoDate(localDate), '2026-12-31')
     assert.equal(getLocalIsoDate(new Date(2027, 0, 5, 23, 59, 0)), '2027-01-05')
+    assert.equal(getLocalIsoTime(localDate), '00:15')
+    assert.equal(getLocalIsoTime(new Date(2027, 0, 5, 23, 59, 0)), '23:59')
+    const tz = getLocalTimezone()
+    assert.ok(tz === undefined || (typeof tz === 'string' && tz.length > 0 && tz.length <= 64))
   })
 
   it('parses strictly valid calendar dates and rejects invalid ones', () => {

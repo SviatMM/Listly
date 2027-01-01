@@ -22,6 +22,38 @@ it('sends only the scoped text and preserves the candidate version', async () =>
   assert.deepEqual(await sendCommand(2, 'complete report'), clarify)
 })
 
+it('forwards local_time, local_timezone, and multi-turn clarify fragments when provided', async () => {
+  let captured: Record<string, unknown> | undefined
+  globalThis.fetch = async (url, options) => {
+    assert.equal(url, '/api/commands')
+    captured = JSON.parse(String(options?.body))
+    return Response.json({ kind: 'draft', list_id: 1, title: 'піти в зал', due_date: '2027-01-01', due_time: '00:45' })
+  }
+  const res = await sendCommand(
+    1,
+    'за півтори години',
+    undefined,
+    '2026-12-31',
+    { previous_command: 'піти в зал', question: 'На котру годину?', fragments: ['піти в зал', 'сьогодні'] },
+    'limited',
+    '23:15',
+    'Europe/Kyiv',
+  )
+  assert.deepEqual(res, { kind: 'draft', list_id: 1, title: 'піти в зал', due_date: '2027-01-01', due_time: '00:45' })
+  assert.deepEqual(captured, {
+    list_id: 1,
+    text: 'за півтори години',
+    local_date: '2026-12-31',
+    local_time: '23:15',
+    local_timezone: 'Europe/Kyiv',
+    clarify_context: {
+      previous_command: 'піти в зал',
+      question: 'На котру годину?',
+      fragments: ['піти в зал', 'сьогодні'],
+    },
+  })
+})
+
 it('enforces client-side permission gates on command responses, previews, and recovery actions', async () => {
   const deletePreview = { kind: 'preview', action: 'delete_todo', list_id: 2, id: 8, title: 'Report', token: 'preview-token' }
   const completePreview = { kind: 'preview', action: 'complete_todo', list_id: 2, id: 8, title: 'Report', token: 'complete-token' }

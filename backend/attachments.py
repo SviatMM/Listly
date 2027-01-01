@@ -24,9 +24,17 @@ from .commands import (
     validate_task_draft,
     word_tokens,
 )
-from .demo_schedule import has_schedule_cue
+from .demo_schedule import has_relative_time_cue, has_schedule_cue
 from .providers import OpenAICommandProvider, ProviderResponseError
-from .schemas import ClarifyContext, MAX_COMMAND_LENGTH, _FORBIDDEN_CMD_CHARS, _has_surrogate, check_local_date
+from .schemas import (
+    ClarifyContext,
+    MAX_COMMAND_LENGTH,
+    MAX_LOCAL_TIMEZONE_LENGTH,
+    _FORBIDDEN_CMD_CHARS,
+    _has_surrogate,
+    check_local_date,
+    check_local_timezone,
+)
 
 MAX_FILE = 5 * 1024 * 1024
 MAX_BODY = 3 * ((MAX_FILE + 2) // 3 * 4) + 32 * 1024  # base64 plus JSON metadata
@@ -67,6 +75,8 @@ class FileCommand(BaseModel):
     text: str = Field("", max_length=MAX_COMMAND_LENGTH)
     list_id: int = Field(gt=0, le=2**63 - 1)
     local_date: str | None = Field(None, pattern=r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
+    local_time: str | None = Field(None, pattern=r"^([01][0-9]|2[0-3]):[0-5][0-9]$")
+    local_timezone: str | None = Field(None, max_length=MAX_LOCAL_TIMEZONE_LENGTH)
     clarify_context: ClarifyContext | None = None
     files: list[Upload] = Field(min_length=1, max_length=3)
 
@@ -74,6 +84,11 @@ class FileCommand(BaseModel):
     @classmethod
     def validate_local_date(cls, value: str | None) -> str | None:
         return check_local_date(value)
+
+    @field_validator("local_timezone")
+    @classmethod
+    def validate_local_timezone(cls, value: str | None) -> str | None:
+        return check_local_timezone(value)
 
     @field_validator("text")
     @classmethod
@@ -214,6 +229,7 @@ def _is_blocked_text(
     text: str,
     local_date: str | None,
     *,
+    local_time: str | None = None,
     raw_text: str | None = None,
     check_leading: bool = False,
 ) -> bool:
@@ -235,6 +251,7 @@ def _is_blocked_text(
         or _MULTI_TASK_REQUEST.search(text)
         or re.search(r"[#№;]|://", text)
         or (local_date is None and has_schedule_cue(text))
+        or (local_time is None and has_relative_time_cue(text))
     )
 
 
@@ -248,26 +265,44 @@ def suggest_task(raw: bytearray, path: Path, provider: OpenAICommandProvider, pr
     clarify = {"kind": "clarify", "candidates": []}
     cleaned = " ".join(body.text.split())
     # Allow files/screenshots alone (empty text) or natural text+files; block destructive, bulk, or unsafe text.
-    if cleaned and _is_blocked_text(cleaned, body.local_date, raw_text=body.text, check_leading=True):
+    if cleaned and _is_blocked_text(
+        cleaned, body.local_date, local_time=body.local_time, raw_text=body.text, check_leading=True
+    ):
         return clarify
-    clarify_ctx: dict[str, str] | None = None
+    clarify_ctx: dict[str, object] | None = None
+    combined_source = cleaned
     if body.clarify_context is not None:
         prev = " ".join(body.clarify_context.previous_command.split())
-        if prev and _is_blocked_text(prev, body.local_date, check_leading=True):
-            return clarify
+        prior_fragments = (
+            [" ".join(item.split()) for item in body.clarify_context.fragments if item.strip()]
+            if body.clarify_context.fragments is not None
+            else ([prev] if prev else [])
+        )
+        for frag in prior_fragments:
+            if _is_blocked_text(frag, body.local_date, local_time=body.local_time, check_leading=True):
+                return clarify
         clarify_ctx = {"previous_command": prev, "question": body.clarify_context.question}
+        if body.clarify_context.fragments is not None:
+            clarify_ctx["fragments"] = prior_fragments
+        combined_source = " ".join([*prior_fragments, cleaned]).strip()
     sensitive_blob = cleaned + "\n" + preferences
     if clarify_ctx is not None:
-        sensitive_blob += "\n" + clarify_ctx["previous_command"] + "\n" + clarify_ctx["question"]
+        frag_blob = "\n".join(clarify_ctx.get("fragments", [])) if isinstance(clarify_ctx.get("fragments"), list) else ""
+        sensitive_blob += "\n" + str(clarify_ctx["previous_command"]) + "\n" + frag_blob + "\n" + str(clarify_ctx["question"])
     check_sensitive(sensitive_blob.encode())
     parts = verified_parts(body.files)
     try:
         result = provider.suggest_from_files(
             cleaned, parts, preferences,
-            local_date=body.local_date, clarify_context=clarify_ctx,
+            local_date=body.local_date,
+            local_time=body.local_time,
+            local_timezone=body.local_timezone,
+            clarify_context=clarify_ctx,
         )
         draft = validate_task_draft(
-            result, body.list_id, body.local_date, cleaned,
+            result, body.list_id, body.local_date, combined_source,
+            local_time=body.local_time,
+            local_timezone=body.local_timezone,
             allow_external_date=True, reject_action_title=True,
         )
     except ProviderResponseError as exc:

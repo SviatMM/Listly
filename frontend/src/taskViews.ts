@@ -108,6 +108,21 @@ export function getLocalIsoDate(now = new Date()): string {
   return `${year}-${month}-${day}`
 }
 
+export function getLocalIsoTime(now = new Date()): string {
+  const hours = String(now.getHours()).padStart(2, '0')
+  const minutes = String(now.getMinutes()).padStart(2, '0')
+  return `${hours}:${minutes}`
+}
+
+export function getLocalTimezone(): string | undefined {
+  try {
+    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone
+    return typeof tz === 'string' && tz.trim().length > 0 && tz.trim().length <= 64 ? tz.trim() : undefined
+  } catch {
+    return undefined
+  }
+}
+
 export function parseIsoDateParts(isoDate: string): IsoDateParts | null {
   const match = ISO_DATE_PATTERN.exec(isoDate)
   if (!match) return null

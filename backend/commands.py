@@ -1,6 +1,7 @@
 """Command interpreter boundary. Only the server turns an untrusted proposal into an action."""
 from collections.abc import Callable
 from datetime import date, timedelta
+import inspect
 import re
 from typing import Any
 import unicodedata
@@ -10,10 +11,19 @@ from pydantic import TypeAdapter, ValidationError
 from . import store
 from .actions import ActionError, Actions
 from .config import ActionMode, PermissionMode
-from .demo_schedule import APOSTROPHES, UNSUPPORTED_DATE, has_schedule_cue, normalize_text as normalize, parse_demo_schedule
+from .demo_schedule import (
+    APOSTROPHES,
+    UNSUPPORTED_DATE,
+    has_relative_time_cue,
+    has_schedule_cue,
+    is_schedule_only_fragment,
+    normalize_text as normalize,
+    parse_demo_schedule,
+    resolve_relative_deadline,
+)
 from .providers import CommandProvider
 from .schemas import (
-    CommandRequest, CreateProposal, CreateRequest, CreateTodo,
+    ClarifyContext, CommandRequest, CreateProposal, CreateRequest, CreateTodo,
     SelectionRequest, TaskSelection, clean_clarify_question,
 )
 
@@ -454,6 +464,8 @@ def validate_task_draft(
     local_date: str | None,
     source_text: str,
     *,
+    local_time: str | None = None,
+    local_timezone: str | None = None,
     allow_external_date: bool = False,
     reject_action_title: bool = False,
 ) -> dict:
@@ -510,15 +522,35 @@ def validate_task_draft(
     if len(words) == 1 and words[0] in NATURAL_VERBS:
         return clarify
 
-    if todo.due_date is not None:
-        proposed = date.fromisoformat(todo.due_date)
+    if has_relative_time_cue(source_text) and (local_date is None or local_time is None):
+        return clarify
+
+    resolved_relative = (
+        resolve_relative_deadline(source_text, local_date, local_time, local_timezone)
+        if has_relative_time_cue(source_text)
+        else None
+    )
+    due_date = todo.due_date
+    due_time = todo.due_time
+    if resolved_relative is not None:
+        due_date, due_time = resolved_relative
+    elif due_date is not None:
+        proposed = date.fromisoformat(due_date)
         if local_date is not None:
             today = date.fromisoformat(local_date)
             max_due = date.max if (date.max - today).days <= 3660 else today + timedelta(days=3660)
             if proposed < today or proposed > max_due:
                 return clarify
+            if (
+                has_relative_time_cue(source_text)
+                and due_date == local_date
+                and due_time is not None
+                and local_time is not None
+                and due_time <= local_time
+            ):
+                return clarify
         else:
-            if not allow_external_date and todo.due_date not in source_text:
+            if not allow_external_date and due_date not in source_text:
                 return clarify
             if not 2000 <= proposed.year <= 2100:
                 return clarify
@@ -526,18 +558,103 @@ def validate_task_draft(
         return clarify
 
     draft: dict[str, Any] = {"kind": "draft", "list_id": list_id, "title": todo.title}
-    if todo.due_date is not None:
-        draft["due_date"] = todo.due_date
-    if todo.due_time is not None:
-        draft["due_time"] = todo.due_time
+    if due_date is not None:
+        draft["due_date"] = due_date
+    if due_time is not None:
+        draft["due_time"] = due_time
     return draft
 
 
-def _demo_scheduled_draft(body: CommandRequest) -> CreateTodo | None:
+def _clarify_fragments(ctx: ClarifyContext) -> list[str]:
+    if ctx.fragments is not None:
+        return [" ".join(item.split()) for item in ctx.fragments if item.strip()]
+    prev = " ".join(ctx.previous_command.split())
+    return [prev] if prev else []
+
+
+def _is_unsafe_context_fragment(text: str) -> bool:
+    return bool(
+        ";" in text
+        or "://" in text
+        or ANY_EXPLICIT_ID.search(text)
+        or BULK_COMMAND.search(text)
+        or PERMISSION_CHANGE_COMMAND.search(text)
+        or has_compound_action(text)
+        or is_negated_command(text)
+        or is_status_question(text)
+    )
+
+
+def _is_independent_new_intent(
+    cleaned_text: str,
+    local_date: str | None,
+    local_time: str | None,
+    local_timezone: str | None,
+) -> bool:
+    """Detect when a follow-up message starts a brand-new standalone command instead of clarifying."""
+    if _is_unsafe_context_fragment(cleaned_text):
+        return True
+    leading, verb_idx = leading_intent(cleaned_text)
+    if leading in ("complete_todo", "delete_todo"):
+        return True
+    if leading == "create_todo":
+        remainder = " ".join(word_tokens(cleaned_text)[verb_idx + 1 :])
+        if remainder and not is_schedule_only_fragment(remainder):
+            return True
+    if local_date is not None:
+        standalone = parse_demo_schedule(
+            cleaned_text,
+            local_date,
+            local_time=local_time,
+            local_timezone=local_timezone,
+            allow_title_before_time=False,
+        )
+        if standalone is not None:
+            return True
+    return False
+
+
+def _call_propose_draft(
+    provider: Any,
+    cleaned_text: str,
+    *,
+    local_date: str | None,
+    local_time: str | None,
+    local_timezone: str | None,
+    instructions: str,
+    clarify_ctx: dict[str, Any] | None,
+) -> Any:
+    if not hasattr(provider, "propose_draft"):
+        return _invoke_provider(provider, cleaned_text, [])
+    fn = provider.propose_draft
+    kwargs: dict[str, Any] = {
+        "local_date": local_date,
+        "instructions": instructions,
+        "clarify_context": clarify_ctx,
+    }
+    try:
+        params = inspect.signature(fn).parameters
+    except (TypeError, ValueError):
+        params = {}
+    accepts_var_kw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
+    if accepts_var_kw or "local_time" in params:
+        kwargs["local_time"] = local_time
+    if accepts_var_kw or "local_timezone" in params:
+        kwargs["local_timezone"] = local_timezone
+    return fn(cleaned_text, **kwargs)
+
+
+def _demo_scheduled_draft(
+    body: CommandRequest,
+    *,
+    raw_override: str | None = None,
+    allow_title_before_time: bool = False,
+) -> CreateTodo | None:
     """Offline Demo fallback: apply command safety guards, then delegate date/time parsing."""
-    if not body.local_date or len(body.text.splitlines()) != 1 or ";" in body.text:
+    source = body.text if raw_override is None else raw_override
+    if not body.local_date or len(source.splitlines()) != 1 or ";" in source:
         return None
-    raw_text = unicodedata.normalize("NFC", " ".join(body.text.split()))
+    raw_text = unicodedata.normalize("NFC", " ".join(source.split()))
     if (
         not raw_text
         or ANY_EXPLICIT_ID.search(raw_text)
@@ -552,7 +669,13 @@ def _demo_scheduled_draft(body: CommandRequest) -> CreateTodo | None:
     if leading in ("complete_todo", "delete_todo"):
         return None
 
-    draft = parse_demo_schedule(raw_text, body.local_date)
+    draft = parse_demo_schedule(
+        raw_text,
+        body.local_date,
+        local_time=body.local_time,
+        local_timezone=body.local_timezone,
+        allow_title_before_time=allow_title_before_time,
+    )
     if (
         draft is None
         or BULK_COMMAND.search(draft.title)
@@ -608,38 +731,45 @@ def _handle_live_command(
             return clarify
         if leading == "create_todo" and not text_tokens[verb_idx + 1 :]:
             return clarify
-        clarify_ctx: dict[str, str] | None = None
+        clarify_ctx: dict[str, Any] | None = None
         combined_source = cleaned_text
         if body.clarify_context is not None:
-            prev = " ".join(body.clarify_context.previous_command.split())
-            if (
-                ";" in prev
-                or "://" in prev
-                or ANY_EXPLICIT_ID.search(prev)
-                or BULK_COMMAND.search(prev)
-                or PERMISSION_CHANGE_COMMAND.search(prev)
-                or has_compound_action(prev)
-                or is_negated_command(prev)
-                or is_status_question(prev)
-            ):
+            prior_fragments = _clarify_fragments(body.clarify_context)
+            if any(_is_unsafe_context_fragment(frag) for frag in prior_fragments):
                 return clarify
-            clarify_ctx = {"previous_command": prev, "question": body.clarify_context.question}
-            combined_source = f"{prev} {cleaned_text}".strip()
+            if not _is_independent_new_intent(
+                cleaned_text, body.local_date, body.local_time, body.local_timezone
+            ):
+                prev = " ".join(body.clarify_context.previous_command.split())
+                clarify_ctx = {"previous_command": prev, "question": body.clarify_context.question}
+                if body.clarify_context.fragments is not None:
+                    clarify_ctx["fragments"] = prior_fragments
+                combined_source = " ".join([*prior_fragments, cleaned_text]).strip()
         if body.local_date is None and has_schedule_cue(combined_source):
+            return clarify
+        if body.local_time is None and has_relative_time_cue(combined_source):
             return clarify
         if provider is None:
             raise ActionError(503, "unavailable", "Live AI command provider is not configured on the server.")
         raw = _call_provider(
-            lambda: provider.propose_draft(
+            lambda: _call_propose_draft(
+                provider,
                 cleaned_text,
                 local_date=body.local_date,
+                local_time=body.local_time,
+                local_timezone=body.local_timezone,
                 instructions=instructions,
-                clarify_context=clarify_ctx,
+                clarify_ctx=clarify_ctx,
             )
-            if hasattr(provider, "propose_draft")
-            else _invoke_provider(provider, cleaned_text, [])
         )
-        draft = validate_task_draft(raw, body.list_id, body.local_date, combined_source)
+        draft = validate_task_draft(
+            raw,
+            body.list_id,
+            body.local_date,
+            combined_source,
+            local_time=body.local_time,
+            local_timezone=body.local_timezone,
+        )
         if draft["kind"] == "draft" and permissions in ("standard", "full"):
             return actions.execute(CreateRequest(
                 list_id=body.list_id,
@@ -789,6 +919,29 @@ def handle_command(
         raise ActionError(404, "not_found", "The selected list does not exist.")
     if mode == "live":
         return _handle_live_command(body, actions, rows, provider, instructions, permissions)
+
+    cleaned_text = " ".join(body.text.split())
+    if body.clarify_context is not None:
+        prior_fragments = _clarify_fragments(body.clarify_context)
+        if any(_is_unsafe_context_fragment(frag) for frag in prior_fragments):
+            return {"kind": "clarify", "candidates": []}
+        if prior_fragments and not _is_independent_new_intent(
+            cleaned_text, body.local_date, body.local_time, body.local_timezone
+        ):
+            combined = " ".join([*prior_fragments, cleaned_text]).strip()
+            scheduled = _demo_scheduled_draft(body, raw_override=combined, allow_title_before_time=True)
+            if scheduled is not None:
+                if permissions in ("standard", "full"):
+                    return actions.execute(CreateRequest(list_id=body.list_id, proposal=scheduled))
+                return {
+                    "kind": "draft",
+                    "list_id": body.list_id,
+                    "title": scheduled.title,
+                    "due_date": scheduled.due_date,
+                    "due_time": scheduled.due_time,
+                }
+            return {"kind": "clarify", "candidates": []}
+
     if has_schedule_cue(body.text):
         leading, _ = leading_intent(body.text)
         if leading in ("complete_todo", "delete_todo"):

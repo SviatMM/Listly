@@ -37,12 +37,15 @@ import {
   formatHeaderDate,
   getListViewId,
   getLocalIsoDate,
+  getLocalIsoTime,
+  getLocalTimezone,
   selectTaskStream,
   viewIncludesTask,
   type NavView,
   type TaskFilter,
 } from './taskViews'
 import {
+  buildClarifyContext,
   createLatestRequestGuard,
   formatRecoveryError,
   isReloadDisabled,
@@ -725,9 +728,8 @@ export function AppShell() {
     const targetList = (capturedId !== null ? lists.find(item => item.id === capturedId) : undefined) ?? commandList
     const listId = targetList.id
     const submittedText = command.trim()
-    const activeClarify = !choice && mode === 'live' && pendingClarify && pendingClarify.listId === listId
-      ? { previous_command: pendingClarify.previousCommand, question: pendingClarify.question }
-      : undefined
+    const priorClarify = !choice ? pendingClarify : null
+    const activeClarify = !choice ? buildClarifyContext(priorClarify, listId, submittedText) : undefined
     setSending(true)
     clearNotice()
     setError('')
@@ -748,11 +750,15 @@ export function AppShell() {
       if (choice && (!choices?.action || !currentCandidate(choice))) {
         throw new Error(m.status.listChangedRetry)
       }
-      const localDate = getLocalIsoDate()
+      const now = new Date()
+      const localDate = getLocalIsoDate(now)
+      const localTime = getLocalIsoTime(now)
+      const localTimezone = getLocalTimezone()
       const result = choice && choices?.action
         ? await applyTaskAction(listId, choice.version, choices.action, choice.id)
-        : files.length ? await sendFileCommand(listId, submittedText, files, localDate, activeClarify, lang)
-        : await sendCommand(listId, submittedText, undefined, localDate, activeClarify, aiPermissions)
+        : files.length
+          ? await sendFileCommand(listId, submittedText, files, localDate, activeClarify, lang, localTime, localTimezone)
+          : await sendCommand(listId, submittedText, undefined, localDate, activeClarify, aiPermissions, localTime, localTimezone)
       if (result.kind === 'draft') {
         if (hasUnconfirmedDraft) {
           islandError(m.status.finishOpenDraft)
@@ -779,7 +785,7 @@ export function AppShell() {
         const nextClarify = nextPendingClarify({
           mode,
           candidateCount: result.candidates.length,
-          hadActiveClarify: Boolean(activeClarify),
+          previous: activeClarify ? priorClarify : null,
           listId,
           submittedText,
           question,
@@ -825,6 +831,7 @@ export function AppShell() {
         setCommand('')
       }
     } catch (err) {
+      if (activeClarify && priorClarify) setPendingClarify(priorClarify)
       if (files.length) {
         islandError(err instanceof TypeError
           ? m.status.fileUnverified

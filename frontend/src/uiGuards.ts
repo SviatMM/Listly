@@ -119,26 +119,120 @@ export function formatRecoveryError(err: unknown, fallback: string, lang: Interf
   return localizeClientError(err, fallback, lang)
 }
 
+export const MAX_CLARIFY_TURNS = 4
+export const MAX_CLARIFY_TOTAL_CHARS = 1000
+
 export type PendingClarify = {
   listId: number
   previousCommand: string
+  fragments: string[]
   question: string
+  turnCount: number
+}
+
+const POLITE_PREFIX_WORDS = new Set([
+  'please', 'pls', 'could', 'can', 'would', 'you', 'hey', 'hi', 'listly', 'just', 'kindly',
+  'будь', 'ласка', 'можеш', 'можете', 'привіт', 'просто',
+])
+
+const MUTATION_LEAD_WORDS = new Set([
+  'complete', 'delete', 'remove', 'trash', 'finish', 'mark', 'check', 'clear', 'wipe', 'empty',
+  'заверши', 'завершити', 'виконай', 'виконати', 'познач', 'відміть', 'закрий',
+  'видали', 'видалити', 'прибери', 'прибрати', 'очисти', 'очисть',
+])
+
+const CREATE_LEAD_WORDS = new Set([
+  'add', 'create', 'додай', 'додати', 'створи', 'створити', 'запиши', 'записати', 'напиши', 'написати',
+])
+
+const SCHEDULE_ONLY_TAIL = /^(?:(?:на|о|об|в|у|at|for|in|через|за)\s+|(?:сьогодні|завтра|today|tomorrow|пів\s*години|півтор[иа]\s+години|годину(?:\s+з\s+половиною)?|хвилину|half\s+(?:an\s+)?hour|(?:an?|one)\s+hour(?:\s+and\s+a\s+half)?|one\s+and\s+a\s+half\s+hours?|(?:a|one)\s+minute|\d{1,4}(?:[.,:]\d{1,2})?\s*(?:годин[иу]?|год\.?|хвилин[иу]?|хв\.?|hours?|hrs?|hr|h|minutes?|mins?|min|m|[ap]\.?m\.?)?|ранку|вечора|дня|ночі|morning|evening|afternoon|night|in\s+the\s+(?:morning|evening|afternoon|night)|am|pm|і|та|and)\s*)+$/i
+
+function safeTruncateCodePoints(text: string, maxCodePoints: number): string {
+  return Array.from(text).slice(0, maxCodePoints).join('')
+}
+
+export function isIndependentIntentText(text: string): boolean {
+  const trimmed = text.trim()
+  if (!trimmed) return false
+  if (/[#№]\d+/.test(trimmed)) return true
+  const rawTokens = trimmed
+    .toLowerCase()
+    .split(/\s+/)
+    .map(tok => tok.replace(/^[.,!?;:"'()[\]{}«»…—–-]+|[.,!?;:"'()[\]{}«»…—–-]+$/g, ''))
+    .filter(Boolean)
+  let idx = 0
+  while (idx < rawTokens.length && POLITE_PREFIX_WORDS.has(rawTokens[idx])) idx += 1
+  if (idx >= rawTokens.length) return false
+  const lead = rawTokens[idx]
+  if (MUTATION_LEAD_WORDS.has(lead)) return true
+  if (CREATE_LEAD_WORDS.has(lead)) {
+    const tail = rawTokens.slice(idx + 1).join(' ')
+    if (tail && !SCHEDULE_ONLY_TAIL.test(tail)) return true
+  }
+  return false
+}
+
+export function buildClarifyContext(
+  pending: PendingClarify | null,
+  listId: number,
+  submittedText: string,
+): { previous_command: string; question: string; fragments?: string[] } | undefined {
+  if (!pending || pending.listId !== listId) return undefined
+  if (isIndependentIntentText(submittedText)) return undefined
+  return {
+    previous_command: pending.previousCommand,
+    question: pending.question,
+    ...(pending.fragments.length > 1 ? { fragments: pending.fragments } : {}),
+  }
 }
 
 export function nextPendingClarify(params: {
   mode: 'mock' | 'live' | undefined
   candidateCount: number
-  hadActiveClarify: boolean
+  previous?: PendingClarify | null
+  hadActiveClarify?: boolean
   listId: number
   submittedText: string
   question: string
 }): PendingClarify | null {
-  if (params.mode !== 'live' || params.candidateCount > 0 || params.hadActiveClarify) {
+  if ((params.mode !== 'live' && params.mode !== 'mock') || params.candidateCount > 0) {
     return null
   }
+  const trimmed = params.submittedText.trim()
+  const prev = params.previous && params.previous.listId === params.listId ? params.previous : null
+  const continuing = Boolean(prev) && !isIndependentIntentText(trimmed)
+
+  if (continuing && prev) {
+    if (prev.turnCount >= MAX_CLARIFY_TURNS) return null
+    const nextFragments = [...prev.fragments]
+    if (trimmed && nextFragments[nextFragments.length - 1] !== trimmed) {
+      nextFragments.push(safeTruncateCodePoints(trimmed, 500))
+    }
+    // Enforce strict total code-point budget across accumulated fragments.
+    const totalChars = nextFragments.reduce((sum, item) => sum + Array.from(item).length, 0)
+    if (totalChars > MAX_CLARIFY_TOTAL_CHARS || nextFragments.length > MAX_CLARIFY_TURNS) {
+      return null
+    }
+    return {
+      listId: params.listId,
+      previousCommand: safeTruncateCodePoints(nextFragments.join(' '), 500),
+      fragments: nextFragments,
+      question: params.question,
+      turnCount: prev.turnCount + 1,
+    }
+  }
+
+  if (params.hadActiveClarify && !prev) {
+    return null
+  }
+
+  const initialFragment = trimmed ? safeTruncateCodePoints(trimmed, 500) : ''
+  const fragments = initialFragment ? [initialFragment] : []
   return {
     listId: params.listId,
-    previousCommand: Array.from(params.submittedText).slice(0, 500).join(''),
+    previousCommand: initialFragment,
+    fragments,
     question: params.question,
+    turnCount: 1,
   }
 }

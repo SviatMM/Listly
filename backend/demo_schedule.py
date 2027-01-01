@@ -1,11 +1,13 @@
 """Offline Demo date/time extraction for review-only task drafts. Never writes to SQLite."""
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 import re
 import unicodedata
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from .schemas import CreateTodo
 
 APOSTROPHES = str.maketrans({"\u2019": "'", "\u02bc": "'", "\u2018": "'"})
+MAX_RELATIVE_MINUTES = 72 * 60
 
 SUPPORTED_DAY = re.compile(r"\b(сьогодні|today|завтра|tomorrow)\b", re.I)
 UNSUPPORTED_DATE = re.compile(
@@ -103,10 +105,93 @@ _EDGE_FILLER_START = re.compile(
     re.I,
 )
 _EDGE_FILLER_END = re.compile(r"(?:[,\s]*(?:будь\s+ласка|please))+$", re.I)
+_BARE_NON_TASK_TITLES = frozenset({"hello", "hi", "hey", "привіт", "ок", "ok", "так", "yes", "ні", "no"})
+
+_SPOKEN_REL_HOURS: dict[str, int] = {
+    "одну": 1, "одна": 1, "дві": 2, "три": 3, "чотири": 4, "п'ять": 5, "шість": 6,
+    "сім": 7, "вісім": 8, "дев'ять": 9, "десять": 10, "одинадцять": 11, "дванадцять": 12,
+    "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6,
+    "seven": 7, "eight": 8, "nine": 9, "ten": 10, "eleven": 11, "twelve": 12,
+}
+_SPOKEN_REL_MINUTES: dict[str, int] = {
+    "одну": 1, "п'ять": 5, "десять": 10, "п'ятнадцять": 15, "двадцять": 20,
+    "тридцять": 30, "сорок": 40, "сорок п'ять": 45,
+    "one": 1, "five": 5, "ten": 10, "fifteen": 15, "twenty": 20,
+    "thirty": 30, "forty": 40, "forty five": 45, "forty-five": 45,
+}
+_SPOKEN_REL_HOUR_ALT = "|".join(sorted(_SPOKEN_REL_HOURS, key=len, reverse=True))
+_SPOKEN_REL_MIN_ALT = "|".join(sorted(_SPOKEN_REL_MINUTES, key=len, reverse=True))
+
+_UA_HOUR_UNIT = r"(?:годин[иу]?|год\.?)"
+_UA_MIN_UNIT = r"(?:хвилин[иу]?|хв\.?)"
+_EN_HOUR_UNIT = r"(?:hours?|hrs?|hr|h)"
+_EN_MIN_UNIT = r"(?:minutes?|mins?|min|m)"
+
+RELATIVE_TIME_CUE = re.compile(
+    r"(?:(?<!\w)(?:через|за)\s+(?:"
+    r"пів\s*години|півтор[иа]\s+години|годину\s+з\s+половиною"
+    rf"|годину(?:\s+(?:(?:і|та)\s+)?\d+\s*{_UA_MIN_UNIT})?"
+    r"|хвилину"
+    rf"|-?\d+(?:[.,]\d+)?(?:\s*-\s*\d+)?\s*{_UA_HOUR_UNIT}(?:\s+(?:(?:і|та)\s+)?\d+\s*{_UA_MIN_UNIT})?"
+    rf"|-?\d+(?:[.,]\d+)?(?:\s*-\s*\d+)?\s*{_UA_MIN_UNIT}"
+    rf"|(?:{_SPOKEN_REL_HOUR_ALT})\s+{_UA_HOUR_UNIT}"
+    rf"|(?:{_SPOKEN_REL_MIN_ALT})\s+{_UA_MIN_UNIT}"
+    r")(?=$|\s|[,.;!?])"
+    r"|(?<!\w)in\s+(?:"
+    r"half\s+(?:an\s+)?hour|(?:an?|one)\s+hour\s+and\s+a\s+half|one\s+and\s+a\s+half\s+hours?"
+    rf"|(?:an?|one)\s+hour(?:\s+(?:and\s+)?\d+\s*{_EN_MIN_UNIT})?"
+    r"|(?:a|one)\s+minute"
+    rf"|-?\d+(?:[.,]\d+)?(?:\s*-\s*\d+)?\s*{_EN_HOUR_UNIT}(?:\s*(?:and\s+)?\d+\s*{_EN_MIN_UNIT})?"
+    rf"|-?\d+(?:[.,]\d+)?(?:\s*-\s*\d+)?\s*{_EN_MIN_UNIT}"
+    rf"|(?:{_SPOKEN_REL_HOUR_ALT})\s+{_EN_HOUR_UNIT}"
+    rf"|(?:{_SPOKEN_REL_MIN_ALT})\s+{_EN_MIN_UNIT}"
+    r")(?=$|\s|[,.;!?]))",
+    re.I,
+)
+
+RELATIVE_TIME_EXPR = re.compile(
+    r"(?:(?<!\w)(?:через|за)\s+(?:"
+    r"(?P<ua_half>пів\s*години)"
+    r"|(?P<ua_one_half>півтор[иа]\s+години|годину\s+з\s+половиною)"
+    rf"|(?P<ua_hm_h>\d{{1,3}})\s*{_UA_HOUR_UNIT}\s+(?:(?:і|та)\s+)?(?P<ua_hm_m>\d{{1,2}})\s*{_UA_MIN_UNIT}"
+    rf"|(?P<ua_1hm>годину)\s+(?:(?:і|та)\s+)?(?P<ua_1hm_m>\d{{1,2}})\s*{_UA_MIN_UNIT}"
+    rf"|(?P<ua_h>\d{{1,3}}(?:[.,]\d{{1,2}})?)\s*{_UA_HOUR_UNIT}"
+    rf"|(?P<ua_m>\d{{1,4}})\s*{_UA_MIN_UNIT}"
+    rf"|(?P<ua_sh>{_SPOKEN_REL_HOUR_ALT})\s+{_UA_HOUR_UNIT}"
+    rf"|(?P<ua_sm>{_SPOKEN_REL_MIN_ALT})\s+{_UA_MIN_UNIT}"
+    r"|(?P<ua_1h>годину)"
+    r"|(?P<ua_1m>хвилину)"
+    r")"
+    r"|(?<!\w)in\s+(?:"
+    r"(?P<en_half>half\s+(?:an\s+)?hour)"
+    r"|(?P<en_one_half>(?:an?|one)\s+hour\s+and\s+a\s+half|one\s+and\s+a\s+half\s+hours?)"
+    rf"|(?P<en_hm_h>\d{{1,3}})\s*{_EN_HOUR_UNIT}\s*(?:(?:and\s+)?)(?P<en_hm_m>\d{{1,2}})\s*{_EN_MIN_UNIT}"
+    rf"|(?P<en_1hm>(?:an?|one)\s+hour)\s+(?:and\s+)?(?P<en_1hm_m>\d{{1,2}})\s*{_EN_MIN_UNIT}"
+    rf"|(?P<en_h>\d{{1,3}}(?:[.,]\d{{1,2}})?)\s*{_EN_HOUR_UNIT}"
+    rf"|(?P<en_m>\d{{1,4}})\s*{_EN_MIN_UNIT}"
+    rf"|(?P<en_sh>{_SPOKEN_REL_HOUR_ALT})\s+{_EN_HOUR_UNIT}"
+    rf"|(?P<en_sm>{_SPOKEN_REL_MIN_ALT})\s+{_EN_MIN_UNIT}"
+    r"|(?P<en_1h>(?:an?|one)\s+hour)"
+    r"|(?P<en_1m>(?:a|one)\s+minute)"
+    r"))(?=$|\s|[,.;!?])",
+    re.I,
+)
+
+_PERIOD_ONLY_FRAGMENT = re.compile(
+    r"^(?:(?:о|об|в|у|на|at|for)\s+)?"
+    r"(?:ранку|вечора|дня|ночі|am|pm|a\.m\.|p\.m\.|morning|evening|afternoon|night|"
+    r"in\s+the\s+(?:morning|evening|afternoon|night))$",
+    re.I,
+)
 
 
 def normalize_text(text: str) -> str:
     return " ".join(unicodedata.normalize("NFC", text).translate(APOSTROPHES).split()).casefold()
+
+
+def has_relative_time_cue(text: str) -> bool:
+    folded = unicodedata.normalize("NFC", text).translate(APOSTROPHES)
+    return bool(RELATIVE_TIME_CUE.search(folded))
 
 
 def has_schedule_cue(text: str) -> bool:
@@ -115,7 +200,122 @@ def has_schedule_cue(text: str) -> bool:
         SUPPORTED_DAY.search(folded)
         or TIME_CUE.search(folded)
         or _EXTRA_SCHEDULE_CUE.search(folded)
+        or RELATIVE_TIME_CUE.search(folded)
     )
+
+
+def _parse_relative_minutes(match: re.Match) -> int | None:
+    if match.group("ua_half") or match.group("en_half"):
+        return 30
+    if match.group("ua_one_half") or match.group("en_one_half"):
+        return 90
+    if match.group("ua_1h") or match.group("en_1h"):
+        return 60
+    if match.group("ua_1m") or match.group("en_1m"):
+        return 1
+    if match.group("ua_1hm") or match.group("en_1hm"):
+        mins = int(match.group("ua_1hm_m") or match.group("en_1hm_m"))
+        return 60 + mins if 1 <= mins <= 59 else None
+    if match.group("ua_hm_h") or match.group("en_hm_h"):
+        hours = int(match.group("ua_hm_h") or match.group("en_hm_h"))
+        mins = int(match.group("ua_hm_m") or match.group("en_hm_m"))
+        if hours <= 0 or not 1 <= mins <= 59:
+            return None
+        total = hours * 60 + mins
+        return total if 1 <= total <= MAX_RELATIVE_MINUTES else None
+    if match.group("ua_h") or match.group("en_h"):
+        raw = (match.group("ua_h") or match.group("en_h")).replace(",", ".")
+        hours_f = float(raw)
+        if hours_f <= 0:
+            return None
+        total_f = hours_f * 60.0
+        total = round(total_f)
+        if abs(total_f - total) > 1e-6 or not 1 <= total <= MAX_RELATIVE_MINUTES:
+            return None
+        return total
+    if match.group("ua_m") or match.group("en_m"):
+        mins = int(match.group("ua_m") or match.group("en_m"))
+        return mins if 1 <= mins <= MAX_RELATIVE_MINUTES else None
+    if match.group("ua_sh") or match.group("en_sh"):
+        word = normalize_text(match.group("ua_sh") or match.group("en_sh"))
+        hours = _SPOKEN_REL_HOURS.get(word, 0)
+        return hours * 60 if 1 <= hours * 60 <= MAX_RELATIVE_MINUTES else None
+    if match.group("ua_sm") or match.group("en_sm"):
+        word = normalize_text(match.group("ua_sm") or match.group("en_sm"))
+        mins = _SPOKEN_REL_MINUTES.get(word, 0)
+        return mins if 1 <= mins <= MAX_RELATIVE_MINUTES else None
+    return None
+
+
+def compute_relative_deadline(
+    delta_minutes: int,
+    local_date: str,
+    local_time: str,
+    local_timezone: str | None = None,
+) -> tuple[str, str] | None:
+    """Compute exact (due_date, due_time) from local clock + elapsed minutes across midnight/DST."""
+    if not 1 <= delta_minutes <= MAX_RELATIVE_MINUTES:
+        return None
+    try:
+        base_date = date.fromisoformat(local_date)
+        hour_s, minute_s = local_time.split(":")
+        hour, minute = int(hour_s), int(minute_s)
+        if not (0 <= hour <= 23 and 0 <= minute <= 59):
+            return None
+        if local_timezone:
+            tz = ZoneInfo(local_timezone)
+            base_utc = datetime(base_date.year, base_date.month, base_date.day, hour, minute, tzinfo=tz).astimezone(
+                timezone.utc
+            )
+            target = (base_utc + timedelta(minutes=delta_minutes)).astimezone(tz)
+        else:
+            target = datetime(base_date.year, base_date.month, base_date.day, hour, minute) + timedelta(
+                minutes=delta_minutes
+            )
+    except (ValueError, OverflowError, ZoneInfoNotFoundError):
+        return None
+    return target.date().isoformat(), f"{target.hour:02d}:{target.minute:02d}"
+
+
+def resolve_relative_deadline(
+    text: str,
+    local_date: str | None,
+    local_time: str | None,
+    local_timezone: str | None = None,
+) -> tuple[str, str] | None:
+    """Resolve one unambiguous relative time expression against the browser's current local clock."""
+    if not local_date or not local_time:
+        return None
+    folded = unicodedata.normalize("NFC", text).translate(APOSTROPHES)
+    if UNSUPPORTED_DATE.search(folded):
+        return None
+    cues = list(RELATIVE_TIME_CUE.finditer(folded))
+    matches = list(RELATIVE_TIME_EXPR.finditer(folded))
+    if len(cues) != 1 or len(matches) != 1 or cues[0].span() != matches[0].span():
+        return None
+    r0, r1 = matches[0].span()
+    outside = folded[:r0] + "\x1f" * (r1 - r0) + folded[r1:]
+    if SUPPORTED_DAY.search(outside) or TIME_CUE.search(outside):
+        return None
+    delta = _parse_relative_minutes(matches[0])
+    if delta is None:
+        return None
+    return compute_relative_deadline(delta, local_date, local_time, local_timezone)
+
+
+def is_schedule_only_fragment(text: str) -> bool:
+    """Return True if text contains only a schedule reply (relative time, day, clock time, or AM/PM period)."""
+    cleaned = _clean_fragment(unicodedata.normalize("NFC", text).translate(APOSTROPHES).rstrip("?.…!"))
+    if not cleaned:
+        return False
+    if _PERIOD_ONLY_FRAGMENT.fullmatch(cleaned):
+        return True
+    rest = RELATIVE_TIME_EXPR.sub(" ", cleaned)
+    rest = SUPPORTED_DAY.sub(" ", rest)
+    rest = TIME_EXPR.sub(" ", rest)
+    rest = TIME_CUE.sub(" ", rest)
+    rest = re.sub(r"\b(?:на|о|об|в|у|at|for|in|через|за)\b", " ", rest, flags=re.I)
+    return not _clean_fragment(rest.strip(" ,.:"))
 
 
 def _strip_demo_intro(text: str) -> tuple[str, bool]:
@@ -173,8 +373,15 @@ def _parse_time_expr(match: re.Match) -> str | None:
     return f"{hour:02d}:{minute:02d}"
 
 
-def parse_demo_schedule(raw_text: str, local_date: str) -> CreateTodo | None:
-    """Parse one local day (today/tomorrow), one explicit time, and one title for Demo review."""
+def parse_demo_schedule(
+    raw_text: str,
+    local_date: str,
+    *,
+    local_time: str | None = None,
+    local_timezone: str | None = None,
+    allow_title_before_time: bool = False,
+) -> CreateTodo | None:
+    """Parse one local day/time or relative offset and one title for Demo review."""
     text = raw_text.rstrip(".")
     rest, had_verb = _strip_demo_intro(text)
     declarative = False
@@ -188,6 +395,43 @@ def parse_demo_schedule(raw_text: str, local_date: str) -> CreateTodo | None:
     folded = rest.translate(APOSTROPHES)
     if not folded or UNSUPPORTED_DATE.search(folded):
         return None
+
+    # Relative time path: 'піти в зал через півтори години', 'in 90 minutes', etc.
+    if RELATIVE_TIME_CUE.search(folded):
+        if local_time is None:
+            return None
+        cues = list(RELATIVE_TIME_CUE.finditer(folded))
+        rel_matches = list(RELATIVE_TIME_EXPR.finditer(folded))
+        if len(cues) != 1 or len(rel_matches) != 1 or cues[0].span() != rel_matches[0].span():
+            return None
+        r0, r1 = rel_matches[0].span()
+        outside = folded[:r0] + "\x1f" * (r1 - r0) + folded[r1:]
+        if SUPPORTED_DAY.search(outside) or TIME_CUE.search(outside):
+            return None
+        delta = _parse_relative_minutes(rel_matches[0])
+        if delta is None:
+            return None
+        deadline = compute_relative_deadline(delta, local_date, local_time, local_timezone)
+        if deadline is None:
+            return None
+        due_date, due_time = deadline
+        before = _clean_fragment(rest[:r0])
+        after = _clean_fragment(rest[r1:].rstrip(".!…"))
+        gaps = [g for g in (before, after) if g]
+        if len(gaps) != 1:
+            return None
+        title = gaps[0]
+        if (
+            not title
+            or normalize_text(title) in _BARE_NON_TASK_TITLES
+            or not any(c.isalpha() for c in title)
+            or re.search(r"[0-9#№;:!?|]|\b(?:or|або|and|then|і|та|потім|напиши|написати)\b", title, re.I)
+            or EXTRA_CLOCK.search(normalize_text(title))
+            or has_schedule_cue(title)
+            or UNSUPPORTED_DATE.search(normalize_text(title))
+        ):
+            return None
+        return CreateTodo(action="create_todo", title=title, due_date=due_date, due_time=due_time)
 
     day_matches = list(SUPPORTED_DAY.finditer(folded))
     if len(day_matches) > 1:
@@ -222,7 +466,7 @@ def parse_demo_schedule(raw_text: str, local_date: str) -> CreateTodo | None:
 
     has_prep = any(time_match.group(name) is not None for name in ("prep_s", "prep_c", "prep_p"))
     spans = sorted([s for s in (day_span, time_match.span()) if s is not None])
-    if not had_verb and not declarative:
+    if not had_verb and not declarative and not allow_title_before_time:
         if _clean_fragment(rest[: spans[0][0]]):
             return None
         if day_span is None and not has_prep:
@@ -244,6 +488,7 @@ def parse_demo_schedule(raw_text: str, local_date: str) -> CreateTodo | None:
     title = gaps[0]
     if (
         not title
+        or normalize_text(title) in _BARE_NON_TASK_TITLES
         or not any(c.isalpha() for c in title)
         or re.search(r"[0-9#№;:!?|]|\b(?:or|або|and|then|і|та|потім|напиши|написати)\b", title, re.I)
         or EXTRA_CLOCK.search(normalize_text(title))
