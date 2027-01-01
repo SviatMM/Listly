@@ -1,8 +1,7 @@
 import { getMessages } from './i18n.ts'
 import type { InterfaceLanguage } from './preferences'
 
-export const TIME_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/
-export const TIME_ERROR = 'Enter HH:MM from 00:00 to 23:59.'
+export const TIME_PATTERN = /^([01]\d|2[0-3]):([0-5]\d)$/
 
 export function timeError(time: string, hasDate: boolean, lang: InterfaceLanguage = 'en') {
   const t = getMessages(lang).time

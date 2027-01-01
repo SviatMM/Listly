@@ -1158,7 +1158,7 @@ export function AppShell() {
   }
 
   return (
-    <div data-theme={preferences.theme} data-preset={preferences.preset} className={collapsed ? 'app collapsed' : 'app'} onKeyDown={event => {
+    <div className={collapsed ? 'app collapsed' : 'app'} onKeyDown={event => {
       if (
         event.key !== 'Escape' ||
         event.defaultPrevented ||

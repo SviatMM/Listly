@@ -1,6 +1,7 @@
 import type { TaskList, Todo } from './api'
 import { capitalize, getMessages, intlLocale } from './i18n.ts'
 import type { InterfaceLanguage } from './preferences'
+import { TIME_PATTERN } from './timeInput.ts'
 
 export type NavView = 'all' | 'completed' | 'trash' | `list:${number}`
 
@@ -24,7 +25,6 @@ type IsoDateParts = {
 }
 
 const ISO_DATE_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/
-const TIME_24H_PATTERN = /^([01]\d|2[0-3]):([0-5]\d)$/
 const POSITIVE_INT_PATTERN = /^[1-9]\d*$/
 
 const FORMATTERS = {
@@ -73,14 +73,14 @@ function buildDateFormatters(lang: InterfaceLanguage) {
   }
 }
 
-function buildUtcDate(year: number, month: number, day: number): Date {
+export function buildUtcDate(year: number, month: number, day: number): Date {
   const date = new Date(Date.UTC(year, month - 1, day))
   // Keep years 0000-0099 literal instead of mapping them to 1900-1999.
   date.setUTCFullYear(year, month - 1, day)
   return date
 }
 
-function formatUtcParts(date: Date): string {
+export function formatUtcParts(date: Date): string {
   const year = String(date.getUTCFullYear()).padStart(4, '0')
   const month = String(date.getUTCMonth() + 1).padStart(2, '0')
   const day = String(date.getUTCDate()).padStart(2, '0')
@@ -185,7 +185,7 @@ export function formatUpcomingHeading(isoDate: string, todayIso: string, lang: I
 
 export function formatDisplayTime(dueTime: string, use24 = false): string {
   if (use24) return dueTime
-  const match = TIME_24H_PATTERN.exec(dueTime)
+  const match = TIME_PATTERN.exec(dueTime)
   if (!match) return dueTime
 
   const hour24 = Number(match[1])

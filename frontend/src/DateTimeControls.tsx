@@ -4,7 +4,7 @@ import type { TaskList } from './api'
 import { capitalize, getMessages, intlLocale } from './i18n.ts'
 import { getListIcon, Icon } from './icons'
 import type { InterfaceLanguage } from './preferences'
-import { addDaysIso, formatDisplayTime, formatShortDate, parseIsoDateParts } from './taskViews'
+import { addDaysIso, buildUtcDate, formatDisplayTime, formatShortDate, formatUtcParts, parseIsoDateParts } from './taskViews'
 
 const DEFAULT_TIME = '09:00'
 
@@ -19,48 +19,37 @@ const DATE_FORMATTERS = {
   },
 }
 
-type MonthCursor = { year: number; month: number }
+type MonthCursor = { year: number; month: number } // 1-indexed month (1..12)
 
 function pad2(value: number): string {
   return String(value).padStart(2, '0')
 }
 
-function makeUtcDate(year: number, monthIndex: number, day: number): Date {
-  const date = new Date(0)
-  date.setUTCFullYear(year, monthIndex, day)
-  return date
-}
-
-function toIsoDate(year: number, monthIndex: number, day: number): string {
-  const date = makeUtcDate(year, monthIndex, day)
-  return `${String(date.getUTCFullYear()).padStart(4, '0')}-${pad2(date.getUTCMonth() + 1)}-${pad2(date.getUTCDate())}`
-}
-
 function getInitialMonth(value: string, todayIso: string): MonthCursor {
   const parts = parseIsoDateParts(value) ?? parseIsoDateParts(todayIso)
-  if (parts) return { year: parts.year, month: parts.month - 1 }
+  if (parts) return { year: parts.year, month: parts.month }
   const now = new Date()
-  return { year: now.getFullYear(), month: now.getMonth() }
+  return { year: now.getFullYear(), month: now.getMonth() + 1 }
 }
 
 function shiftMonth(cursor: MonthCursor, offset: number): MonthCursor {
-  const date = makeUtcDate(cursor.year, cursor.month + offset, 1)
-  return { year: date.getUTCFullYear(), month: date.getUTCMonth() }
+  const date = buildUtcDate(cursor.year, cursor.month + offset, 1)
+  return { year: date.getUTCFullYear(), month: date.getUTCMonth() + 1 }
 }
 
 function buildMonthCells(cursor: MonthCursor, lang: InterfaceLanguage): Array<{ iso: string; day: number; label: string } | null> {
-  const firstDay = makeUtcDate(cursor.year, cursor.month, 1)
+  const firstDay = buildUtcDate(cursor.year, cursor.month, 1)
   const leadingBlanks = (firstDay.getUTCDay() + 6) % 7
-  const daysInMonth = makeUtcDate(cursor.year, cursor.month + 1, 0).getUTCDate()
+  const daysInMonth = buildUtcDate(cursor.year, cursor.month + 1, 0).getUTCDate()
   const fullFmt = DATE_FORMATTERS[lang].full
   const cells: Array<{ iso: string; day: number; label: string } | null> = Array.from(
     { length: leadingBlanks },
     () => null,
   )
   for (let day = 1; day <= daysInMonth; day += 1) {
-    const date = makeUtcDate(cursor.year, cursor.month, day)
+    const date = buildUtcDate(cursor.year, cursor.month, day)
     cells.push({
-      iso: toIsoDate(cursor.year, cursor.month, day),
+      iso: formatUtcParts(date),
       day,
       label: capitalize(fullFmt.format(date), lang),
     })
@@ -217,7 +206,7 @@ export function DatePickerRow({
 
   const tomorrowIso = addDaysIso(todayIso, 1)
   const nextWeekIso = addDaysIso(todayIso, 7)
-  const monthLabel = capitalize(DATE_FORMATTERS[lang].month.format(makeUtcDate(viewMonth.year, viewMonth.month, 1)), lang)
+  const monthLabel = capitalize(DATE_FORMATTERS[lang].month.format(buildUtcDate(viewMonth.year, viewMonth.month, 1)), lang)
   const cells = buildMonthCells(viewMonth, lang)
 
   function toggleOpen() {
@@ -232,7 +221,7 @@ export function DatePickerRow({
   }
 
   return (
-    <div ref={wrapRef} className={`prop-row-wrap${value && !disabled ? ' has-clear' : ''}`}>
+    <div ref={wrapRef} className="prop-row-wrap">
       <button
         ref={triggerRef}
         type="button"
@@ -482,7 +471,7 @@ export function TimePickerRow({
   }
 
   return (
-    <div ref={wrapRef} className={`prop-row-wrap${value && !disabled ? ' has-clear' : ''}`}>
+    <div ref={wrapRef} className="prop-row-wrap">
       <button
         ref={triggerRef}
         type="button"

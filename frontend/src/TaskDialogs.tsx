@@ -185,7 +185,7 @@ export function DeleteConfirmDialog({
       </div>
       <div className="dialog-body">
         <div id="delete-details">
-          <p id="delete-description" className="delete-preview-title">
+          <p className="delete-preview-title">
             “{preview?.title}” <span className="delete-preview-id">{t.deleteTaskId(preview?.id)}</span>
           </p>
           {task?.description && <p className="delete-preview-desc">{task.description}</p>}

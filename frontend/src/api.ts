@@ -1,5 +1,7 @@
 import { getMessages } from './i18n.ts'
 import type { InterfaceLanguage } from './preferences'
+import { TIME_PATTERN } from './timeInput.ts'
+import { filenameForAudioMime } from './voice.ts'
 
 export type TaskList = { id: number; name: string }
 export type Fields = {
@@ -47,6 +49,7 @@ export type SettingsUpdate = {
 
 export const DEFAULT_TIMEOUT_MS = 15_000
 export const TRANSCRIBE_TIMEOUT_MS = 30_000
+export const FILE_COMMAND_TIMEOUT_MS = 30_000
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -81,7 +84,7 @@ function isTodo(value: unknown): value is Todo {
   if (!isRecord(value)) return false
   const validDueDate = value.due_date === null || isCalendarDate(value.due_date)
   const validDueTime = value.due_time === null ||
-    (value.due_date !== null && typeof value.due_time === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(value.due_time))
+    (value.due_date !== null && typeof value.due_time === 'string' && TIME_PATTERN.test(value.due_time))
   const validDeletedAt = value.deleted_at === null || isNonEmptyString(value.deleted_at)
   return isPositiveInt(value.id) &&
     isPositiveInt(value.list_id) &&
@@ -309,7 +312,7 @@ function readDraft(
     if (!isCalendarDate(result.due_date)) throw new TypeError('Invalid deadline.')
     if (localDate && result.due_date < localDate) throw new TypeError('Invalid deadline.')
   }
-  if (hasTime && (typeof result.due_time !== 'string' || !/^([01]\d|2[0-3]):[0-5]\d$/.test(result.due_time))) {
+  if (hasTime && (typeof result.due_time !== 'string' || !TIME_PATTERN.test(result.due_time))) {
     throw new TypeError('Invalid deadline.')
   }
   const draft: TitleDraft = { kind: 'draft', list_id: listId, title: result.title }
@@ -365,7 +368,7 @@ export async function sendFileCommand(
       local_date: localDate,
       clarify_context: clarifyContext,
     }),
-  }, 30_000)
+  }, FILE_COMMAND_TIMEOUT_MS)
   if (result.kind === 'draft') return readDraft(result, listId, localDate)
   if (result.kind === 'clarify' && Array.isArray(result.candidates) && result.candidates.length === 0 &&
       Object.keys(result).every(k => k === 'kind' || k === 'candidates' || k === 'question')) {
@@ -434,25 +437,6 @@ export async function sendCommand(
   throw new TypeError('Unconfirmed command response.')
 }
 
-const AUDIO_EXTENSIONS: Record<string, string> = {
-  'audio/webm': '.webm',
-  'audio/ogg': '.ogg',
-  'audio/wav': '.wav',
-  'audio/x-wav': '.wav',
-  'audio/wave': '.wav',
-  'audio/mp4': '.m4a',
-  'audio/m4a': '.m4a',
-  'audio/x-m4a': '.m4a',
-  'audio/mpeg': '.mp3',
-  'audio/mp3': '.mp3',
-  'audio/flac': '.flac',
-}
-
-function audioFilename(mime: string): string {
-  const base = mime.split(';', 1)[0].trim().toLowerCase()
-  return `recording${AUDIO_EXTENSIONS[base] ?? '.webm'}`
-}
-
 const FORBIDDEN_TRANSCRIPT_CHARS = /[\x00-\x08\x0e-\x1f\x7f\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/
 
 function isServerSettings(value: unknown): value is ServerSettings {
@@ -503,7 +487,7 @@ export async function transcribeAudio(
   options?: { language?: string; signal?: AbortSignal; timeoutMs?: number },
 ): Promise<string> {
   const form = new FormData()
-  form.append('audio', audio, audioFilename(audio.type))
+  form.append('audio', audio, filenameForAudioMime(audio.type))
   if (options?.language) {
     form.append('language', options.language)
   }

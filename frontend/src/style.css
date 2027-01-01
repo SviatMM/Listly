@@ -26,7 +26,7 @@
   --overdue-ink: light-dark(#954600, #ffb673);
   --topbar-height: 48px;
   --hover-subtle: light-dark(#0000000a, #ffffff0f);
-  --shadow-popover: 0 16px 40px rgba(0, 0, 0, 0.52), 0 0 0 1px var(--line-strong);
+  --shadow-popover: 0 16px 40px light-dark(rgba(0, 0, 0, 0.16), rgba(0, 0, 0, 0.52)), 0 0 0 1px var(--line-strong);
   --shadow-island: 0 14px 32px light-dark(rgba(0, 0, 0, 0.14), rgba(0, 0, 0, 0.48));
   --radius-popover: 14px;
   --radius-pill: 999px;
@@ -37,11 +37,11 @@
   color: var(--ink);
 }
 
-:root[data-theme="Light"], .app[data-theme="Light"] { color-scheme: light; }
-:root[data-theme="System"], .app[data-theme="System"] { color-scheme: light dark; }
-:root[data-theme="Dark"], .app[data-theme="Dark"] { color-scheme: dark; }
+:root[data-theme="Light"] { color-scheme: light; }
+:root[data-theme="System"] { color-scheme: light dark; }
+:root[data-theme="Dark"] { color-scheme: dark; }
 
-:root[data-preset="paper"], .app[data-preset="paper"] {
+:root[data-preset="paper"] {
   --panel: light-dark(#f2eee6, #1f1c19);
   --bg-shell: light-dark(#eae4d9, #24211d);
   --bg-canvas: light-dark(#faf8f4, #161412);
@@ -63,7 +63,7 @@
   --status-border: rgba(240, 176, 132, 0.30);
 }
 
-:root[data-preset="sage"], .app[data-preset="sage"] {
+:root[data-preset="sage"] {
   --panel: light-dark(#ecf2ef, #171e1c);
   --bg-shell: light-dark(#e2eae6, #1c2422);
   --bg-canvas: light-dark(#f7faf8, #101514);
@@ -720,12 +720,6 @@ h1 { width: fit-content; max-width: 100%; border-radius: 6px; font-size: 34px; l
   color: var(--ink);
 }
 
-.empty-state p {
-  font-size: 13px;
-  color: var(--ink-2);
-  max-width: 320px;
-}
-
 
 .app-dialog {
   inset: 0 0 0 var(--offset);
@@ -756,7 +750,7 @@ h1 { width: fit-content; max-width: 100%; border-radius: 6px; font-size: 34px; l
 }
 .task-input-desc { height: 62px; resize: none; padding: 16px 7px 4px; background: transparent; font-size: 14px; }
 .task-input-title::placeholder, .task-input-desc::placeholder { color: var(--ink-2); }
-.task-input-title:focus-visible, .task-input-desc:focus-visible { outline: 1px solid #888; outline-offset: 0; }
+.task-input-title:focus-visible, .task-input-desc:focus-visible { outline: 1px solid var(--focus-ring); outline-offset: 0; }
 .dialog-props { border-top: 1px solid var(--line); margin: 0 3px 2px; }
 .dialog-props .prop-row.is-readonly { min-height: 48px; border-bottom: 1px solid var(--line); }
 .dialog-props .prop-row-wrap { min-height: 48px; }

@@ -10,6 +10,13 @@ from .config import DEFAULT_OPENAI_BASE_URL
 
 
 class CommandProvider(Protocol):
+    """Minimal command proposal contract.
+
+    Live creation drafts may additionally implement ``propose_draft`` and file
+    suggestions ``suggest_from_files`` (as ``OpenAICommandProvider`` does);
+    simple callables or providers implementing only ``propose`` remain valid.
+    """
+
     def propose(self, text: str, candidates: list[dict]) -> Any: ...
 
 

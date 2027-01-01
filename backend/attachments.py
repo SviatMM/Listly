@@ -1,6 +1,5 @@
 """Bounded, one-shot input for a review-only task title. No filesystem or action executor."""
 import base64
-from datetime import date
 from io import BytesIO
 import json
 from pathlib import Path
@@ -16,6 +15,7 @@ from . import store
 from .actions import ActionError
 from .commands import (
     BULK_COMMAND,
+    MUTATION_IMPERATIVES,
     _has_compound_action,
     _has_schedule_cue,
     _is_negated_command,
@@ -25,7 +25,7 @@ from .commands import (
     validate_task_draft,
 )
 from .providers import OpenAICommandProvider, ProviderResponseError
-from .schemas import ClarifyContext, MAX_COMMAND_LENGTH, _FORBIDDEN_CMD_CHARS, _has_surrogate
+from .schemas import ClarifyContext, MAX_COMMAND_LENGTH, _FORBIDDEN_CMD_CHARS, _has_surrogate, check_local_date
 
 MAX_FILE = 5 * 1024 * 1024
 MAX_BODY = 3 * ((MAX_FILE + 2) // 3 * 4) + 32 * 1024  # base64 plus JSON metadata
@@ -41,10 +41,6 @@ SENSITIVE = re.compile(
     rb"-----BEGIN [A-Z ]*PRIVATE KEY|sk-[a-z0-9_-]{16,}|gh[pousr]_[a-z0-9]{20,}|"
     rb"(?:api[_-]?key|password|access[_-]?token|secret|authorization)[\"']?\s*[:=]\s*\S", re.I,
 )
-_ATTACHMENT_BLOCKED_LEADING = frozenset({
-    "delete", "trash", "complete", "mark",
-    "видали", "видалити", "прибери", "заверши", "виконай", "познач", "відміть", "закрий",
-})
 _MULTI_TASK_REQUEST = re.compile(
     r"(?<!\w)("
     r"(?:create|add|make|draft|extract|list|generate)\s+(?:all|every|each|multiple|several|\d+)\s+(?:tasks|todos|items)"
@@ -76,9 +72,7 @@ class FileCommand(BaseModel):
     @field_validator("local_date")
     @classmethod
     def validate_local_date(cls, value: str | None) -> str | None:
-        if value is not None and date.fromisoformat(value) == date.max:
-            raise ValueError("No following day.")
-        return value
+        return check_local_date(value)
 
     @field_validator("text")
     @classmethod
@@ -215,6 +209,33 @@ def verified_parts(files: list[Upload]) -> list[dict]:
     return parts
 
 
+def _is_blocked_text(
+    text: str,
+    local_date: str | None,
+    *,
+    raw_text: str | None = None,
+    check_leading: bool = False,
+) -> bool:
+    """Reject destructive, bulk, multi-task, URL/ID, or undated schedule text before calling OpenAI."""
+    if raw_text is not None and len(raw_text.splitlines()) > 1:
+        return True
+    if check_leading:
+        leading, verb_idx = _leading_intent(text)
+        tokens = _word_tokens(text)
+        leading_verb = tokens[verb_idx] if verb_idx >= 0 else ""
+        if leading in ("complete_todo", "delete_todo") and leading_verb in MUTATION_IMPERATIVES:
+            return True
+    return bool(
+        _is_negated_command(text)
+        or _is_status_question(text)
+        or _has_compound_action(text)
+        or BULK_COMMAND.search(text)
+        or _MULTI_TASK_REQUEST.search(text)
+        or re.search(r"[#№;]|://", text)
+        or (local_date is None and _has_schedule_cue(text))
+    )
+
+
 def suggest_task(raw: bytearray, path: Path, provider: OpenAICommandProvider, preferences: str) -> dict:
     try:
         body = FileCommand.model_validate_json(raw)
@@ -225,34 +246,12 @@ def suggest_task(raw: bytearray, path: Path, provider: OpenAICommandProvider, pr
     clarify = {"kind": "clarify", "candidates": []}
     cleaned = " ".join(body.text.split())
     # Allow files/screenshots alone (empty text) or natural text+files; block destructive, bulk, or unsafe text.
-    if cleaned:
-        leading, verb_idx = _leading_intent(cleaned)
-        tokens = _word_tokens(cleaned)
-        leading_verb = tokens[verb_idx] if verb_idx >= 0 else ""
-        if (
-            len(body.text.splitlines()) > 1
-            or (leading in ("complete_todo", "delete_todo") and leading_verb in _ATTACHMENT_BLOCKED_LEADING)
-            or _is_negated_command(cleaned)
-            or _is_status_question(cleaned)
-            or _has_compound_action(cleaned)
-            or BULK_COMMAND.search(cleaned)
-            or _MULTI_TASK_REQUEST.search(cleaned)
-            or re.search(r"[#№;]|://", cleaned)
-            or (body.local_date is None and _has_schedule_cue(cleaned))
-        ):
-            return clarify
+    if cleaned and _is_blocked_text(cleaned, body.local_date, raw_text=body.text, check_leading=True):
+        return clarify
     clarify_ctx: dict[str, str] | None = None
     if body.clarify_context is not None:
         prev = " ".join(body.clarify_context.previous_command.split())
-        if (
-            BULK_COMMAND.search(prev)
-            or _MULTI_TASK_REQUEST.search(prev)
-            or _has_compound_action(prev)
-            or _is_negated_command(prev)
-            or _is_status_question(prev)
-            or re.search(r"[#№;]|://", prev)
-            or (body.local_date is None and _has_schedule_cue(prev))
-        ):
+        if prev and _is_blocked_text(prev, body.local_date):
             return clarify
         clarify_ctx = {"previous_command": prev, "question": body.clarify_context.question}
     sensitive_blob = cleaned + "\n" + preferences

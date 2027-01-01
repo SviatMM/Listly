@@ -12,8 +12,8 @@ from .actions import ActionError, Actions
 from .config import ActionMode
 from .providers import CommandProvider
 from .schemas import (
-    CommandRequest, CreateProposal, CreateRequest, CreateTodo, MAX_CLARIFY_QUESTION,
-    SelectionRequest, TaskSelection, _FORBIDDEN_CMD_CHARS, _has_surrogate,
+    CommandRequest, CreateProposal, CreateRequest, CreateTodo,
+    SelectionRequest, TaskSelection, clean_clarify_question,
 )
 
 PROPOSAL = TypeAdapter(CreateProposal | TaskSelection)
@@ -46,17 +46,16 @@ AMBIGUOUS_TASK_VERBS = frozenset({
 _DESTRUCTIVE_TITLE_VERBS = frozenset({
     "delete", "trash", "complete", "видали", "видалити", "заверши",
 })
-_COMPOUND_MUTATION_IMPERATIVES = frozenset({
+MUTATION_IMPERATIVES = frozenset({
     "delete", "trash", "complete", "mark",
     "видали", "видалити", "прибери", "заверши", "виконай", "познач", "відміть", "закрий",
 })
 _COMPOUND_CREATE_IMPERATIVES = frozenset({
     "add", "create", "додай", "створи", "запиши", "напиши",
 })
-_COMPOUND_VERBS = _COMPOUND_MUTATION_IMPERATIVES | _COMPOUND_CREATE_IMPERATIVES
+_COMPOUND_VERBS = MUTATION_IMPERATIVES | _COMPOUND_CREATE_IMPERATIVES
 EXPLICIT_ID = re.compile(r"[#№]([1-9][0-9]{0,18})")
 ANY_EXPLICIT_ID = re.compile(r"[#№]([0-9]+)")
-SCHEDULE = re.compile(r"\b(today|tomorrow|сьогодні|завтра|післязавтра)\b|\d+:\d+|\d{4}-\d\d-\d\d", re.I)
 BULK_COMMAND = re.compile(
     r"(?<!\w)("
     r"(?:delete|remove|clear|complete|finish|check|mark)\s+(?:all|every|everything|the\s+whole\s+list|entire\s+list|my\s+list|inbox)"
@@ -226,7 +225,7 @@ def _has_compound_action(text: str) -> bool:
         if matched_verb in _COMPOUND_CREATE_IMPERATIVES:
             if any(token in NATURAL_VERBS for token in prefix_tokens):
                 return True
-        elif matched_verb in _COMPOUND_MUTATION_IMPERATIVES:
+        elif matched_verb in MUTATION_IMPERATIVES:
             if any(token not in POLITE_WORDS for token in prefix_tokens):
                 return True
     return False
@@ -429,22 +428,22 @@ _DECLARATIVE_STARTER = re.compile(
     r"(?:мені\s+(?:треба|потрібно)|i\s+(?:need|have)\s+to)\s+",
     re.I,
 )
+_UA_ORDINAL_HOUR_GROUPS = (
+    "першій другій третій четвертій п'ятій шостій сьомій восьмій дев'ятій десятій одинадцятій дванадцятій",
+    "першу другу третю четверту п'яту шосту сьому восьму дев'яту десяту одинадцяту дванадцяту",
+)
 SPOKEN_HOURS = {
     word: hour
     for names in (
         "one two three four five six seven eight nine ten eleven twelve",
-        "першій другій третій четвертій п'ятій шостій сьомій восьмій дев'ятій десятій одинадцятій дванадцятій",
-        "першу другу третю четверту п'яту шосту сьому восьму дев'яту десяту одинадцяту дванадцяту",
+        *_UA_ORDINAL_HOUR_GROUPS,
         "одна дві три чотири п'ять шість сім вісім дев'ять десять одинадцять дванадцять",
     )
     for hour, word in enumerate(names.split(), 1)
 }
 UA_ORDINAL_HOURS = "|".join(
     sorted(
-        (
-            "першій другій третій четвертій п'ятій шостій сьомій восьмій дев'ятій десятій одинадцятій дванадцятій "
-            "першу другу третю четверту п'яту шосту сьому восьму дев'яту десяту одинадцяту дванадцяту"
-        ).split(),
+        (word for group in _UA_ORDINAL_HOUR_GROUPS for word in group.split()),
         key=len,
         reverse=True,
     )
@@ -499,9 +498,16 @@ _EDGE_FILLER_START = re.compile(
 _EDGE_FILLER_END = re.compile(r"(?:[,\s]*(?:будь\s+ласка|please))+$", re.I)
 
 
+_EXTRA_SCHEDULE_CUE = re.compile(r"\bпіслязавтра\b|\d{4}-\d\d-\d\d", re.I)
+
+
 def _has_schedule_cue(text: str) -> bool:
     folded = unicodedata.normalize("NFC", text).translate(APOSTROPHES)
-    return bool(SCHEDULE.search(folded) or TIME_CUE.search(folded))
+    return bool(
+        SUPPORTED_DAY.search(folded)
+        or TIME_CUE.search(folded)
+        or _EXTRA_SCHEDULE_CUE.search(folded)
+    )
 
 
 _NEGATION_LEAD = POLITE_WORDS | frozenset({"i", "я"})
@@ -530,25 +536,6 @@ def _is_status_question(text: str) -> bool:
     return any(NATURAL_VERBS.get(tok) in ("complete_todo", "delete_todo") for tok in tokens[1:])
 
 
-def _clean_clarify_question(raw_question: Any) -> str | None:
-    """Validate an untrusted LLM clarification question: single plain-text line <= 160 chars."""
-    if not isinstance(raw_question, str):
-        return None
-    if _has_surrogate(raw_question) or _FORBIDDEN_CMD_CHARS.search(raw_question) or "\t" in raw_question:
-        return None
-    if len(raw_question.splitlines()) > 1:
-        return None
-    cleaned = " ".join(raw_question.split()).strip()
-    if (
-        not cleaned
-        or len(cleaned) > MAX_CLARIFY_QUESTION
-        or not any(ch.isalnum() for ch in cleaned)
-        or re.search(r"://|[<>]|[#№]\d", cleaned)
-    ):
-        return None
-    return cleaned
-
-
 def validate_task_draft(
     raw: Any,
     list_id: int,
@@ -569,7 +556,7 @@ def validate_task_draft(
             raise ActionError(502, "invalid_provider_response", "Invalid command proposal.")
         if any(raw.get(k) is not None for k in ("title", "due_date", "due_time")):
             raise ActionError(502, "invalid_provider_response", "Invalid command proposal.")
-        question = _clean_clarify_question(raw.get("question"))
+        question = clean_clarify_question(raw.get("question"))
         if question is not None:
             clarify["question"] = question
         return clarify

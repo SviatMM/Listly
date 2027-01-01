@@ -3,7 +3,7 @@ import type { TaskList } from './api'
 import { getMessages } from './i18n.ts'
 import { getListIcon, Icon, type IconName } from './icons'
 import type { InterfaceLanguage } from './preferences'
-import type { NavView, computeSidebarCounts } from './taskViews'
+import type { NavView, SidebarCounts } from './taskViews'
 
 function Inactive({ icon, label, title }: { icon: IconName; label: string; title: string }) {
   return (
@@ -53,7 +53,7 @@ export function TaskNavigation({
   lists, counts, busy, view, selectView, page, navigate, settingsTrigger, calendarList, filterCalendar, lang = 'en',
 }: {
   lists: TaskList[]
-  counts: ReturnType<typeof computeSidebarCounts>
+  counts: SidebarCounts
   busy: boolean
   view: NavView
   selectView: (next: NavView) => void

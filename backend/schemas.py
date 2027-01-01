@@ -1,6 +1,6 @@
 from datetime import date
 import re
-from typing import Literal, Self
+from typing import Any, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -16,13 +16,40 @@ MAX_INSTRUCTIONS = 500
 _MODEL_NAME_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$")
 
 # Reject C0 controls (except tab/newline handled per field), DEL, zero-width and bidi overrides.
-_FORBIDDEN_TITLE_CHARS = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]")
-_FORBIDDEN_DESC_CHARS = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]")
+_FORBIDDEN_TEXT_CHARS = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]")
 _FORBIDDEN_CMD_CHARS = re.compile(r"[\x00-\x08\x0e-\x1f\x7f\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]")
 
 
 def _has_surrogate(value: str) -> bool:
     return any(0xD800 <= ord(ch) <= 0xDFFF for ch in value)
+
+
+def check_local_date(value: str | None) -> str | None:
+    if value is not None and date.fromisoformat(value) == date.max:
+        raise ValueError("No following day.")
+    return value
+
+
+def clean_clarify_question(value: Any) -> str | None:
+    """Validate a single-line plain-text clarification question (<= 160 chars)."""
+    if not isinstance(value, str):
+        return None
+    if (
+        _has_surrogate(value)
+        or _FORBIDDEN_CMD_CHARS.search(value)
+        or "\t" in value
+        or len(value.splitlines()) != 1
+    ):
+        return None
+    cleaned = " ".join(value.split()).strip()
+    if (
+        not cleaned
+        or len(cleaned) > MAX_CLARIFY_QUESTION
+        or not any(ch.isalnum() for ch in cleaned)
+        or re.search(r"://|[<>]|[#№]\d", cleaned)
+    ):
+        return None
+    return cleaned
 
 
 class CreateProposal(BaseModel):
@@ -34,7 +61,7 @@ class CreateProposal(BaseModel):
     @field_validator("title")
     @classmethod
     def validate_title(cls, value: str) -> str:
-        if _has_surrogate(value) or _FORBIDDEN_TITLE_CHARS.search(value):
+        if _has_surrogate(value) or _FORBIDDEN_TEXT_CHARS.search(value):
             raise ValueError("Enter a valid task title.")
         cleaned = value.strip()
         if not cleaned:
@@ -52,7 +79,7 @@ class CreateTodo(CreateProposal):
     def validate_description(cls, value: str | None) -> str | None:
         if value is None:
             return None
-        if _has_surrogate(value) or _FORBIDDEN_DESC_CHARS.search(value):
+        if _has_surrogate(value) or _FORBIDDEN_TEXT_CHARS.search(value):
             raise ValueError("Description contains unsupported control characters.")
         cleaned = value.strip()
         return cleaned or None
@@ -118,20 +145,8 @@ class ClarifyContext(BaseModel):
     @field_validator("question")
     @classmethod
     def validate_question(cls, value: str) -> str:
-        if (
-            _has_surrogate(value)
-            or _FORBIDDEN_CMD_CHARS.search(value)
-            or "\t" in value
-            or len(value.splitlines()) != 1
-        ):
-            raise ValueError("Invalid clarification question.")
-        cleaned = " ".join(value.split()).strip()
-        if (
-            not cleaned
-            or len(cleaned) > MAX_CLARIFY_QUESTION
-            or not any(ch.isalnum() for ch in cleaned)
-            or re.search(r"://|[<>]|[#№]\d", cleaned)
-        ):
+        cleaned = clean_clarify_question(value)
+        if cleaned is None:
             raise ValueError("Invalid clarification question.")
         return cleaned
 
@@ -147,9 +162,7 @@ class CommandRequest(BaseModel):
     @field_validator("local_date")
     @classmethod
     def validate_local_date(cls, value: str | None) -> str | None:
-        if value is not None and date.fromisoformat(value) == date.max:
-            raise ValueError("No following day.")
-        return value
+        return check_local_date(value)
 
     @field_validator("text")
     @classmethod
@@ -163,7 +176,7 @@ class CommandRequest(BaseModel):
 
 
 def clean_instructions(value: str) -> str:
-    if (len(value) > MAX_INSTRUCTIONS or _has_surrogate(value) or _FORBIDDEN_DESC_CHARS.search(value)
+    if (len(value) > MAX_INSTRUCTIONS or _has_surrogate(value) or _FORBIDDEN_TEXT_CHARS.search(value)
             or any(ch in value for ch in ("\x85", "\u2028", "\u2029"))):
         raise ValueError("Invalid task title instructions.")
     return value.replace("\r\n", "\n").replace("\r", "\n").strip()
