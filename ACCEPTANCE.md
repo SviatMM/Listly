@@ -115,3 +115,10 @@
 ## Незалежне приймання v0.5.0
 
 Кандидат `d08ec38` (плюс релізна версія `0.5.0` без змін логіки): 410/410 автотестів (319 backend із `httpx2.MockTransport` і синтетичним аудіо, 91 frontend), `tsc --noEmit` і `vite build` PASS. Незалежний read-only аудит Gemini Helium Extra High на `d08ec38` підтвердив `PASS` (`0 P0`, `0 P1`). Окремий Chrome на одноразовій SQLite через Vite proxy (`1280×720`, `390×844`, `320×568`) підтвердив `+ Add list` (уключно з `409` на дублікат), прямий ручний `Move to Trash` без другого modal і `Restore` у Trash, `Completed → ⋯ → Return to Tasks` і галочку reopen, `Search` із Escape, `Filter`, TopBar `More`, `Permissions` (`Limited`/`Standard`/`Full`), 4-вкладкові `Settings` (server-only ключ `0600`), Calendar, EN/UK і 3 палітри без видимих інформаційних банерів і без JS/console помилок. Чистий Demo checkout без API-ключів підтвердив старт і базовий цикл `create list` / `create task` / `complete` / `reopen` / `trash` / `restore` + перезапуск. Робочу БД та preview власника не змінено. **Не перевірено в релізному прогоні v0.5.0:** реальний OpenAI API на цій збірці, фізичний мікрофон, Safari/WebKit і VoiceOver (перенесено в `#6` / `v1.0.0`). Live STS та нагадування відкладено.
+
+
+## v0.5.1 — регресійне приймання
+
+- 339 backend і 92 frontend автотести; TypeScript/Vite build та ізольований HTTP E2E PASS.
+- Українські й англійські відносні дати, перехід через північ, часовий пояс, контекст уточнень, скасування та нова команда.
+- Реальний OpenAI API, фізичний мікрофон і Safari/WebKit на цьому кандидатові не перевірено.
