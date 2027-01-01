@@ -517,6 +517,7 @@ export function AppShell() {
     }
     setSaving(true)
     setListError('')
+    let refocusListInput = false
     try {
       const created = await createList(cleaned)
       const verified = await refresh({ listId: created.id, listName: created.name })
@@ -538,10 +539,13 @@ export function AppShell() {
           ? m.dialog.duplicateListName
           : localizeClientError(err, m.dialog.couldNotCreateList, lang)
         setListError(message)
-        listNameRef.current?.focus()
+        refocusListInput = true
       }
     } finally {
       setSaving(false)
+      if (refocusListInput) {
+        window.requestAnimationFrame(() => listNameRef.current?.focus())
+      }
     }
   }
 

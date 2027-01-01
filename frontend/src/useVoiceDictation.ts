@@ -269,7 +269,7 @@ export function useVoiceDictation(options: UseVoiceDictationOptions) {
         } catch (err) {
           if (!voiceGuard.current.isLatest(requestId)) return
           voiceListIdRef.current = null
-          if (err instanceof DOMException && err.name === 'AbortError') return
+          if (isAbortError(err)) return
           const activeLang = optionsRef.current.lang
           const msgs = getMessages(activeLang)
           islandError(

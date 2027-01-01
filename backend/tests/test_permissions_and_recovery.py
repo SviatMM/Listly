@@ -53,6 +53,10 @@ def test_permissions_persist_0600_survive_restart_and_respect_env_override(tmp_p
             res = client.put("/api/settings", json={"ai_permissions": mode})
             assert res.status_code == 200
             assert res.json()["ai_permissions"] == mode
+        # Partial update omitting ai_permissions preserves the current permission level
+        partial = client.put("/api/settings", json={"speech_language": "uk"})
+        assert partial.status_code == 200
+        assert partial.json()["ai_permissions"] == "standard"
 
     assert stat.S_IMODE(env_file.stat().st_mode) == 0o600
     assert load_env_file(env_file)["AI_PERMISSIONS"] == "standard"

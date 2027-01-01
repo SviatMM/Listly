@@ -105,7 +105,7 @@ class CreateListRequest(BaseModel):
     def validate_name(cls, value: str) -> str:
         if (
             _has_surrogate(value)
-            or _FORBIDDEN_CMD_CHARS.search(value)
+            or _FORBIDDEN_TEXT_CHARS.search(value)
             or any(ch in value for ch in ("\r", "\n", "\x85", "\u2028", "\u2029"))
         ):
             raise ValueError("Enter a valid list name.")
