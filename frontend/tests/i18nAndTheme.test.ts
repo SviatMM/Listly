@@ -309,5 +309,8 @@ describe('English and Ukrainian interface localization', () => {
     assert.match(appShell, /className="error-banner" role="alert"/)
     const island = readFileSync(new URL('../src/TaskIsland.tsx', import.meta.url), 'utf8')
     assert.match(island, /className="island-spinner"/)
+    const css = readFileSync(new URL('../src/style.css', import.meta.url), 'utf8')
+    assert.doesNotMatch(css, /\.window-tools(?::(?:first|last)-child)?\s+button/)
+    assert.match(css, /\.filter-menu\s*\{\s*left:\s*0;\s*right:\s*auto;\s*\}/)
   })
 })
