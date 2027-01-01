@@ -4,6 +4,7 @@ import type { InterfaceLanguage } from './preferences'
 import { TIME_PATTERN } from './timeInput.ts'
 
 export type NavView = 'all' | 'completed' | 'trash' | `list:${number}`
+export type TaskFilter = 'all' | 'today' | 'upcoming' | 'overdue' | 'undated'
 
 export type UpcomingGroup = {
   date: string
@@ -353,4 +354,17 @@ export function selectWeek(todos: Todo[], anchor: string, listId: number | null,
       : `${fmt.format(new Date(start))} – ${Number(end.slice(-2))}`)
     : `${fmt.format(new Date(start))} – ${fmt.format(new Date(end))}`
   return { start, title, number, year, days, hours, endHour, hasAllDay: days.some(day => day.allDay.length > 0) }
+}
+
+export function searchTasks(todos: Todo[], rawQuery: string): Todo[] {
+  const query = rawQuery.normalize('NFC').trim().toLocaleLowerCase()
+  if (!query) return []
+  const rank = (task: Todo) => (task.deleted_at !== null ? 2 : task.status === 'done' ? 1 : 0)
+  return todos
+    .filter(task => {
+      const title = task.title.normalize('NFC').toLocaleLowerCase()
+      const desc = (task.description ?? '').normalize('NFC').toLocaleLowerCase()
+      return title.includes(query) || desc.includes(query)
+    })
+    .sort((a, b) => rank(a) - rank(b) || b.id - a.id)
 }

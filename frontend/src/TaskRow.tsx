@@ -26,7 +26,7 @@ export function TaskRow({
   busy: boolean
   recent: boolean
   lang?: InterfaceLanguage
-  onToggleComplete: (task: Todo, checkbox: HTMLInputElement) => void
+  onToggleComplete: (task: Todo, trigger: HTMLElement) => void
   onDelete: (task: Todo, button: HTMLButtonElement) => void
   onRestore: (task: Todo, button: HTMLButtonElement) => void
 }) {
@@ -130,26 +130,40 @@ export function TaskRow({
             }
           }}>
           <button type="button" className="row-menu-btn" ref={trigger} disabled={busy} aria-expanded={!!menu}
+            aria-haspopup="menu"
             aria-label={t.actionsFor(task.title, task.id)}
             onClick={event => {
               event.currentTarget.focus()
               const row = event.currentTarget.closest('li')!
               const workspace = row.closest('.workspace')!
               const space = workspace.getBoundingClientRect().bottom - row.getBoundingClientRect().bottom
-              setMenu(menu ? null : space < 56 ? 'above' : 'below')
+              setMenu(menu ? null : space < (complete ? 96 : 56) ? 'above' : 'below')
             }}>
             <Icon name="more" />
           </button>
           {menu && (
-            <button className="delete-task" data-side={menu} type="button" disabled={busy}
-              onMouseDown={event => event.preventDefault()}
-              onClick={() => {
-                setMenu(null)
-                if (trigger.current) onDelete(task, trigger.current)
-              }}>
-              <Icon name="trash" size={16} />
-              {t.moveToTrash}
-            </button>
+            <div className="row-menu" data-side={menu} role="menu">
+              {complete && (
+                <button className="row-menu-item" role="menuitem" type="button" disabled={busy}
+                  onMouseDown={event => event.preventDefault()}
+                  onClick={() => {
+                    setMenu(null)
+                    if (trigger.current) onToggleComplete(task, trigger.current)
+                  }}>
+                  <Icon name="restore" size={15} />
+                  {t.returnToTasks}
+                </button>
+              )}
+              <button className="row-menu-item delete-task" role="menuitem" type="button" disabled={busy}
+                onMouseDown={event => event.preventDefault()}
+                onClick={() => {
+                  setMenu(null)
+                  if (trigger.current) onDelete(task, trigger.current)
+                }}>
+                <Icon name="trash" size={15} />
+                {t.moveToTrash}
+              </button>
+            </div>
           )}
         </div>
       )}

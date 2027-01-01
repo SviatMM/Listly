@@ -40,6 +40,7 @@ import {
   selectTaskStream,
   viewIncludesTask,
   type NavView,
+  type TaskFilter,
 } from './taskViews'
 import {
   createLatestRequestGuard,
@@ -90,6 +91,9 @@ export function AppShell() {
   const [recent, setRecent] = useState<number>()
   const [collapsed, setCollapsed] = useState(false)
   const [view, setView] = useState<NavView>('all')
+  const [taskFilter, setTaskFilter] = useState<TaskFilter>('all')
+  const [openPopover, setOpenPopover] = useState<'search' | 'more' | 'filter' | null>(null)
+  const [searchQuery, setSearchQuery] = useState('')
   const [todayCompletedOpen, setTodayCompletedOpen] = useState(true)
   const [pendingDelete, setPendingDelete] = useState<DeletePreview>()
   const [reviewTitle, setReviewTitle] = useState(false)
@@ -117,7 +121,7 @@ export function AppShell() {
   const commandInFlightRef = useRef(false)
   const confirmDialog = useRef<HTMLDialogElement>(null)
   const deleteTrigger = useRef<HTMLButtonElement | null>(null)
-  const completeTrigger = useRef<HTMLInputElement | null>(null)
+  const completeTrigger = useRef<HTMLElement | null>(null)
   const addTaskButton = useRef<HTMLButtonElement>(null)
   const addListTrigger = useRef<HTMLButtonElement>(null)
   const headingRef = useRef<HTMLHeadingElement>(null)
@@ -225,10 +229,23 @@ export function AppShell() {
   function selectView(nextView: NavView, highlightId?: number) {
     if (voice.voiceState !== 'idle') voice.cancelVoice(true)
     else voice.clearCapturedListId()
+    setOpenPopover(null)
+    setTaskFilter('all')
     setPage('Tasks')
     setView(nextView)
     clearNotice()
     setRecent(highlightId)
+  }
+
+  function selectSearchResult(task: Todo) {
+    const targetView: NavView = task.deleted_at
+      ? 'trash'
+      : task.status === 'done'
+        ? 'completed'
+        : `list:${task.list_id}`
+    setSearchQuery('')
+    selectView(targetView, task.id)
+    window.requestAnimationFrame(() => headingRef.current?.focus())
   }
 
   async function refresh(
@@ -401,6 +418,7 @@ export function AppShell() {
     if (busy || pendingDelete) return
     if (voice.voiceState !== 'idle') voice.cancelVoice(true)
     voice.clearCapturedListId()
+    setOpenPopover(null)
     clearNotice()
     setSettingsError('')
     setSettingsNotice('')
@@ -470,6 +488,7 @@ export function AppShell() {
   function openListForm() {
     if (busy || pendingDelete) return
     if (voice.voiceState !== 'idle') voice.cancelVoice(true)
+    setOpenPopover(null)
     clearNotice()
     if (!listDialog.current) return
     setListName('')
@@ -532,12 +551,15 @@ export function AppShell() {
       if (err instanceof TypeError || err instanceof SyntaxError) {
         pendingFocus.current = 'list'
         listDialog.current?.close('')
-        await refresh()
-        setError(m.dialog.listSaveUncertain)
+        const refreshed = await refresh()
+        const message = formatRecoveryError(err, m.dialog.listSaveUncertain, lang)
+        setError(refreshed ? message : m.status.reloadBeforeRetry(message))
       } else {
         const message = err instanceof Error && err.message === 'A list with this name already exists.'
           ? m.dialog.duplicateListName
-          : localizeClientError(err, m.dialog.couldNotCreateList, lang)
+          : err instanceof Error && err.message === 'Enter a single-line list name (up to 80 characters).'
+            ? m.dialog.invalidListName
+            : localizeClientError(err, m.dialog.couldNotCreateList, lang)
         setListError(message)
         refocusListInput = true
       }
@@ -551,6 +573,7 @@ export function AppShell() {
 
   function openForm() {
     if (voice.voiceState !== 'idle') voice.cancelVoice(true)
+    setOpenPopover(null)
     clearNotice()
     if (!formDialog.current) return
     const currentLists = data?.lists ?? []
@@ -816,12 +839,12 @@ export function AppShell() {
     }
   }
 
-  async function toggleComplete(task: Todo, checkbox: HTMLInputElement) {
+  async function toggleComplete(task: Todo, trigger: HTMLElement) {
     if (saving || task.deleted_at) return
     const reopening = task.status === 'done'
     const action = reopening ? 'reopen_todo' : 'complete_todo'
     if (voice.voiceState !== 'idle') voice.cancelVoice(true)
-    completeTrigger.current = checkbox
+    completeTrigger.current = trigger
     pendingFocus.current = 'complete'
     setSaving(true)
     clearNotice()
@@ -874,7 +897,7 @@ export function AppShell() {
     }
   }
 
-  async function startDelete(task: Todo, button: HTMLButtonElement) {
+  async function trashTask(task: Todo, button: HTMLButtonElement) {
     if (saving || task.deleted_at) return
     if (voice.voiceState !== 'idle') voice.cancelVoice(true)
     commandDeletePending.current = false
@@ -884,13 +907,17 @@ export function AppShell() {
     clearNotice()
     setError('')
     try {
-      const result = await applyTaskAction(task.list_id, task.version, 'delete_todo', task.id)
-      if (result.kind !== 'preview' || result.title !== task.title) {
-        throw new TypeError('Preview did not match the selected task.')
+      const result = await applyTaskAction(task.list_id, task.version, 'trash_todo', task.id)
+      if ('action' in result && result.action !== 'trash_todo') {
+        throw new TypeError('Unexpected action response.')
       }
-      setPendingDelete(result)
+      deleteTrigger.current = null
+      if (await refresh({ id: task.id, listId: task.list_id, state: 'trash' })) {
+        setRecent(task.id)
+        setCompletion(m.status.taskMovedToTrash)
+      }
     } catch (err) {
-      await recover(err, m.status.deleteVerifyFailed)
+      await recover(err, m.status.deleteUncertain)
     } finally {
       setSaving(false)
     }
@@ -969,7 +996,10 @@ export function AppShell() {
       ) {
         return
       }
-      if (choices?.candidates.length) {
+      if (openPopover) {
+        event.preventDefault()
+        setOpenPopover(null)
+      } else if (choices?.candidates.length) {
         event.preventDefault()
         cancelChoices()
       } else if (voice.voiceState !== 'idle') {
@@ -985,7 +1015,24 @@ export function AppShell() {
         settingsTrigger.current?.focus()
       }
     }}>
-      <TopBar collapsed={collapsed} toggle={() => setCollapsed(!collapsed)} lang={lang}>
+      <TopBar
+        collapsed={collapsed}
+        toggle={() => setCollapsed(!collapsed)}
+        busy={busy}
+        lists={lists}
+        todos={todos}
+        searchOpen={openPopover === 'search'}
+        moreOpen={openPopover === 'more'}
+        searchQuery={searchQuery}
+        onSearchQuery={setSearchQuery}
+        onToggleSearch={() => setOpenPopover(prev => (prev === 'search' ? null : 'search'))}
+        onToggleMore={() => setOpenPopover(prev => (prev === 'more' ? null : 'more'))}
+        onCloseMenus={() => setOpenPopover(null)}
+        onSelectSearchResult={selectSearchResult}
+        onRefresh={() => void refresh()}
+        onOpenSettings={() => navigate('General')}
+        lang={lang}
+      >
         <TaskIsland inputRef={commandInput} cancelButtonRef={voice.cancelVoiceButton} stopButtonRef={voice.stopVoiceButton} text={command} listName={commandList?.name}
           busy={busy} mode={mode} sttReady={settings?.stt_ready}
           voiceState={voice.voiceState}
@@ -1082,10 +1129,16 @@ export function AppShell() {
                 heading={heading}
                 subtitle={subtitle}
                 inTrash={inTrash}
+                showFilter={!archive}
+                filter={taskFilter}
+                filterOpen={openPopover === 'filter'}
                 canCreate={Boolean(lists.length) && !busy}
                 lang={lang}
                 headingRef={headingRef}
                 addTaskButton={addTaskButton}
+                onToggleFilter={() => setOpenPopover(prev => (prev === 'filter' ? null : 'filter'))}
+                onCloseFilter={() => setOpenPopover(prev => (prev === 'filter' ? null : prev))}
+                onChangeFilter={setTaskFilter}
                 onOpenForm={openForm}
               />
             )}
@@ -1118,6 +1171,7 @@ export function AppShell() {
                 inTrash={inTrash}
                 lists={lists}
                 view={view}
+                filter={taskFilter}
                 todayIso={todayIso}
                 use24={preferences.use24}
                 busy={busy}
@@ -1126,10 +1180,11 @@ export function AppShell() {
                 stream={stream}
                 flatTasks={flatTasks}
                 todayCompletedOpen={todayCompletedOpen}
+                onClearFilter={() => setTaskFilter('all')}
                 onToggleTodayCompleted={() => setTodayCompletedOpen(prev => !prev)}
                 onToggleComplete={toggleComplete}
                 onRestore={restoreTask}
-                onDelete={startDelete}
+                onDelete={trashTask}
               />
             )}
           </div>

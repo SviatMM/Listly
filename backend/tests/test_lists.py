@@ -24,8 +24,13 @@ def test_create_list_persists_validates_rejects_duplicates_and_scopes_tasks(tmp_
 
     with TestClient(app) as client:
         # 1. Create EN & UK lists; Inbox remains untouched as list #1
-        r_work = client.post("/api/lists", json={"name": "  Work   items  "})
+        r_work = client.post(
+            "/api/lists",
+            json={"name": "  Work   items  "},
+            headers={"Origin": "http://LOCALHOST:15325"},
+        )
         assert r_work.status_code == 200
+        assert r_work.headers.get("cache-control") == "no-store"
         assert r_work.json() == {"id": 2, "name": "Work items"}
 
         r_uk = client.post("/api/lists", json={"name": "Робота"})

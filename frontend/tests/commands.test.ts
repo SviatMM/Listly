@@ -54,7 +54,7 @@ it('enforces client-side permission gates on command responses, previews, and re
   const fullDelete = { kind: 'applied', action: 'delete_todo', id: 8, list_id: 2 }
   globalThis.fetch = async () => Response.json(fullDelete)
   assert.deepEqual(await sendCommand(2, 'delete report', undefined, undefined, undefined, 'full'), fullDelete)
-  for (const badAction of ['reopen_todo', 'restore_todo', 'hard_delete', 'set_permissions']) {
+  for (const badAction of ['reopen_todo', 'restore_todo', 'trash_todo', 'hard_delete', 'set_permissions']) {
     globalThis.fetch = async () => Response.json({ kind: 'applied', action: badAction, id: 8, list_id: 2 })
     await assert.rejects(sendCommand(2, 'command', undefined, undefined, undefined, 'full'), TypeError)
   }
@@ -75,8 +75,8 @@ it('enforces client-side permission gates on command responses, previews, and re
     await assert.rejects(sendCommand(2, 'delete report', undefined, undefined, undefined, 'full'), TypeError)
   }
 
-  // Recovery actions (reopen_todo & restore_todo) via /api/actions validate exact action/id/list_id
-  for (const action of ['reopen_todo', 'restore_todo'] as const) {
+  // Recovery & manual row actions (reopen_todo, restore_todo, trash_todo) validate exact action/id/list_id
+  for (const action of ['reopen_todo', 'restore_todo', 'trash_todo'] as const) {
     const applied = { kind: 'applied', action, list_id: 2, id: 8 }
     globalThis.fetch = async () => Response.json(applied)
     assert.deepEqual(await applyTaskAction(2, 3, action, 8), applied)
@@ -294,10 +294,11 @@ it('accepts only individual bounded attachments and never posts a rejected selec
   assert.equal(sent, false)
 })
 
-it('creates a list via POST /api/lists, rejects malformed responses, and surfaces duplicate conflicts without retrying', async () => {
+it('creates a list via POST /api/lists, distinguishes 4xx from 5xx uncertain errors, and never auto-retries', async () => {
   globalThis.fetch = async (url, init) => {
     assert.equal(url, '/api/lists')
     assert.equal(init?.method, 'POST')
+    assert.equal(init?.cache, 'no-store')
     assert.deepEqual(JSON.parse(String(init?.body)), { name: 'Work' })
     return Response.json({ id: 2, name: 'Work' })
   }
@@ -310,6 +311,26 @@ it('creates a list via POST /api/lists, rejects malformed responses, and surface
   }
   await assert.rejects(createList('Work'), /already exists/)
   assert.equal(conflictCalls, 1)
+
+  // Non-JSON 405/404 from proxy/old backend is a definite Error (not TypeError uncertain write)
+  for (const status of [404, 405]) {
+    globalThis.fetch = async () => new Response('Method Not Allowed', { status })
+    await assert.rejects(createList('Work'), err => {
+      assert.equal(err instanceof Error, true)
+      assert.equal(err instanceof TypeError, false)
+      assert.equal((err as Error).message, `Request failed (${status}).`)
+      return true
+    })
+  }
+
+  // Non-JSON 502 from Vite proxy stays TypeError (uncertain outcome, zero blind retry)
+  let badGwCalls = 0
+  globalThis.fetch = async () => {
+    badGwCalls += 1
+    return new Response('', { status: 502 })
+  }
+  await assert.rejects(createList('Work'), { name: 'TypeError', message: 'Request failed (502).' })
+  assert.equal(badGwCalls, 1)
 
   for (const bad of [{ id: 0, name: 'Work' }, { id: '2', name: 'Work' }, { id: 2, name: '   ' }, {}]) {
     globalThis.fetch = async () => Response.json(bad)

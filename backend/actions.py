@@ -60,8 +60,14 @@ class Actions:
             }
 
         task = body.proposal
-        if task.action in ("reopen_todo", "restore_todo"):
-            fn = store.reopen_todo if task.action == "reopen_todo" else store.restore_todo
+        if task.action in ("reopen_todo", "restore_todo", "trash_todo"):
+            fn = (
+                store.reopen_todo
+                if task.action == "reopen_todo"
+                else store.restore_todo
+                if task.action == "restore_todo"
+                else store.trash_todo
+            )
             outcome = fn(self.path, body.list_id, task.id, body.version)
             if outcome == "not_found":
                 raise ActionError(404, "not_found", "The selected task does not exist.")

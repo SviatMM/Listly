@@ -52,7 +52,7 @@ def _check_local_origin(request: Request) -> None:
     if not origin:
         return
     parsed = urlparse(origin)
-    if parsed.scheme not in ("http", "https") or parsed.hostname not in ("127.0.0.1", "localhost", "::1"):
+    if parsed.scheme not in ("http", "https") or (parsed.hostname or "").lower() not in ("127.0.0.1", "localhost", "::1"):
         raise ActionError(403, "forbidden_origin", "Cross-site requests are not allowed.")
 
 
@@ -155,7 +155,7 @@ def create_app(
         created = store.create_list(path, body.name)
         if created is None:
             raise ActionError(409, "conflict", "A list with this name already exists.")
-        return created
+        return JSONResponse(content=created, headers=NO_STORE_HEADERS)
 
     @app.get("/api/settings")
     def get_settings(request: Request):

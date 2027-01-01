@@ -13,6 +13,7 @@ import {
   getLocalIsoDate,
   isOverdue,
   parseIsoDateParts,
+  searchTasks,
   selectTaskStream,
   selectWeek,
   selectUpcomingGroups,
@@ -282,5 +283,30 @@ describe('weekly deadlines', () => {
     assert.equal(week.hasAllDay, false)
     assert.equal(formatDisplayTime('15:37', true), '15:37')
     assert.equal(formatDisplayTime('15:37'), '3:37 PM')
+  })
+})
+
+describe('snapshot search', () => {
+  it('matches title and description case-insensitively across NFC/NFD and orders open, completed, then trash', () => {
+    const tasks = [
+      makeTodo({ id: 1, title: 'Old trashed tea', deleted_at: '2027-01-01T10:00:00Z' }),
+      makeTodo({ id: 2, title: 'Finished tea', status: 'done' }),
+      makeTodo({ id: 3, title: 'Buy groceries', description: 'Green TEA bags' }),
+      makeTodo({ id: 4, title: 'Їжа на тиждень', description: 'Купити чай' }),
+      makeTodo({ id: 5, title: 'Open tea' }),
+    ]
+    assert.deepEqual(searchTasks(tasks, '   '), [])
+    assert.deepEqual(
+      searchTasks(tasks, 'tea').map(t => t.id),
+      [5, 3, 2, 1],
+    )
+    assert.deepEqual(
+      searchTasks(tasks, 'Їжа'.normalize('NFD')).map(t => t.id),
+      [4],
+    )
+    assert.deepEqual(
+      searchTasks(tasks, 'купити').map(t => t.id),
+      [4],
+    )
   })
 })

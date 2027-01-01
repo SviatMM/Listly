@@ -175,7 +175,7 @@ export async function readTasks(timeoutMs = DEFAULT_TIMEOUT_MS): Promise<Snapsho
 type AppliedCreate = { kind: 'applied'; action: 'create_todo'; id: number; list_id: number }
 
 export type CommandAction = 'complete_todo' | 'delete_todo'
-export type TaskAction = CommandAction | 'reopen_todo' | 'restore_todo'
+export type TaskAction = CommandAction | 'reopen_todo' | 'restore_todo' | 'trash_todo'
 export type AppliedTask = { kind: 'applied'; action: TaskAction; id: number; list_id: number }
 export type UnchangedTask = { kind: 'unchanged'; id: number }
 export type DeletePreview = {
@@ -200,13 +200,21 @@ async function responseBody(
       throw new TypeError('Request timed out.')
     }
     if (!response.ok) {
-      throw new TypeError(`Request failed (${response.status}).`)
+      const msg = `Request failed (${response.status}).`
+      if (response.status >= 400 && response.status < 500) {
+        throw new Error(msg)
+      }
+      throw new TypeError(msg)
     }
     throw new TypeError('Unconfirmed server response.')
   }
   if (!isRecord(result)) {
     if (!response.ok) {
-      throw new TypeError(`Request failed (${response.status}).`)
+      const msg = `Request failed (${response.status}).`
+      if (response.status >= 400 && response.status < 500) {
+        throw new Error(msg)
+      }
+      throw new TypeError(msg)
     }
     throw new TypeError('Unconfirmed server response.')
   }
@@ -225,6 +233,7 @@ export async function createList(
 ): Promise<TaskList> {
   const result = await requestJson('/api/lists', {
     method: 'POST',
+    cache: 'no-store',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ name }),
   }, timeoutMs)
@@ -263,7 +272,12 @@ export async function applyTaskAction(
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ list_id: listId, version, proposal: { action, id } }),
   }, timeoutMs)
-  if (action === 'complete_todo' || action === 'reopen_todo' || action === 'restore_todo') {
+  if (
+    action === 'complete_todo' ||
+    action === 'reopen_todo' ||
+    action === 'restore_todo' ||
+    action === 'trash_todo'
+  ) {
     if (result.kind === 'applied' && result.action === action && result.list_id === listId && result.id === id) {
       return result as AppliedTask
     }

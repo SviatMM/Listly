@@ -130,11 +130,11 @@ class TaskSelection(BaseModel):
 
 
 class RecoverySelection(BaseModel):
-    """Manual-only UI actions (reopen completed task, restore from Trash); never exposed to LLM proposals."""
+    """Manual-only UI actions (reopen, restore, direct row trash); never exposed to LLM proposals."""
 
     model_config = ConfigDict(strict=True, extra="forbid")
 
-    action: Literal["reopen_todo", "restore_todo"]
+    action: Literal["reopen_todo", "restore_todo", "trash_todo"]
     id: int = Field(gt=0, le=2**63 - 1)
 
 

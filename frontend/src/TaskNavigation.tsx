@@ -1,25 +1,71 @@
-import type { ReactNode, RefObject } from 'react'
-import type { TaskList } from './api'
+import { useEffect, useRef, type ReactNode, type RefObject } from 'react'
+import type { TaskList, Todo } from './api'
 import { getMessages } from './i18n.ts'
 import { getListIcon, Icon, type IconName } from './icons'
 import type { InterfaceLanguage } from './preferences'
-import type { NavView, SidebarCounts } from './taskViews'
+import { searchTasks, type NavView, type SidebarCounts } from './taskViews'
 
-function Inactive({ icon, label, title }: { icon: IconName; label: string; title: string }) {
-  return (
-    <button type="button" disabled aria-label={label} title={title}>
-      <Icon name={icon} size={20} />
-    </button>
-  )
-}
-
-export function TopBar({ children, collapsed, toggle, lang = 'en' }: {
+export function TopBar({
+  children,
+  collapsed,
+  toggle,
+  busy,
+  lists,
+  todos,
+  searchOpen,
+  moreOpen,
+  searchQuery,
+  onSearchQuery,
+  onToggleSearch,
+  onToggleMore,
+  onCloseMenus,
+  onSelectSearchResult,
+  onRefresh,
+  onOpenSettings,
+  lang = 'en',
+}: {
   children: ReactNode
   collapsed: boolean
   toggle: () => void
+  busy: boolean
+  lists: TaskList[]
+  todos: Todo[]
+  searchOpen: boolean
+  moreOpen: boolean
+  searchQuery: string
+  onSearchQuery: (value: string) => void
+  onToggleSearch: () => void
+  onToggleMore: () => void
+  onCloseMenus: () => void
+  onSelectSearchResult: (task: Todo) => void
+  onRefresh: () => void
+  onOpenSettings: () => void
   lang?: InterfaceLanguage
 }) {
-  const t = getMessages(lang).nav
+  const m = getMessages(lang)
+  const t = m.nav
+  const toolsRef = useRef<HTMLDivElement>(null)
+  const searchBtnRef = useRef<HTMLButtonElement>(null)
+  const moreBtnRef = useRef<HTMLButtonElement>(null)
+  const searchInputRef = useRef<HTMLInputElement>(null)
+
+  useEffect(() => {
+    if (searchOpen) {
+      window.requestAnimationFrame(() => searchInputRef.current?.focus())
+    }
+  }, [searchOpen])
+
+  useEffect(() => {
+    if (!searchOpen && !moreOpen) return
+    function onPointerDown(event: PointerEvent) {
+      if (!toolsRef.current?.contains(event.target as Node)) onCloseMenus()
+    }
+    document.addEventListener('pointerdown', onPointerDown)
+    return () => document.removeEventListener('pointerdown', onPointerDown)
+  }, [searchOpen, moreOpen, onCloseMenus])
+
+  const matches = searchOpen ? searchTasks(todos, searchQuery) : []
+
   return (
     <header className="topbar">
       <div className="window-tools">
@@ -35,9 +81,140 @@ export function TopBar({ children, collapsed, toggle, lang = 'en' }: {
         </span>
       </div>
       {children}
-      <div className="window-tools">
-        <Inactive icon="search" label={t.search} title={t.unavailableSuffix(t.search)} />
-        <Inactive icon="more" label={t.moreOptions} title={t.unavailableSuffix(t.moreOptions)} />
+      <div
+        ref={toolsRef}
+        className="window-tools topbar-actions"
+        onKeyDown={event => {
+          if (event.key !== 'Escape') return
+          if (searchOpen) {
+            event.preventDefault()
+            event.stopPropagation()
+            onCloseMenus()
+            searchBtnRef.current?.focus()
+          } else if (moreOpen) {
+            event.preventDefault()
+            event.stopPropagation()
+            onCloseMenus()
+            moreBtnRef.current?.focus()
+          }
+        }}
+      >
+        <button
+          ref={searchBtnRef}
+          type="button"
+          aria-label={t.search}
+          title={t.search}
+          aria-expanded={searchOpen}
+          className={searchOpen ? 'is-active' : undefined}
+          onClick={onToggleSearch}
+        >
+          <Icon name="search" size={20} />
+        </button>
+        <button
+          ref={moreBtnRef}
+          type="button"
+          aria-label={t.moreOptions}
+          title={t.moreOptions}
+          aria-haspopup="menu"
+          aria-expanded={moreOpen}
+          className={moreOpen ? 'is-active' : undefined}
+          onClick={onToggleMore}
+        >
+          <Icon name="more" size={20} />
+        </button>
+
+        {searchOpen && (
+          <div className="search-popover" role="search" aria-label={t.search}>
+            <div className="search-field">
+              <Icon name="search" size={15} />
+              <input
+                ref={searchInputRef}
+                type="search"
+                value={searchQuery}
+                aria-label={t.searchPlaceholder}
+                placeholder={t.searchPlaceholder}
+                maxLength={200}
+                autoComplete="off"
+                onChange={event => onSearchQuery(event.target.value)}
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  className="search-clear"
+                  aria-label={t.searchClear}
+                  onClick={() => {
+                    onSearchQuery('')
+                    searchInputRef.current?.focus()
+                  }}
+                >
+                  <Icon name="close" size={14} />
+                </button>
+              )}
+            </div>
+            {searchQuery.trim() && (
+              matches.length > 0 ? (
+                <ul className="search-results" aria-label={t.searchResultsAria}>
+                  {matches.slice(0, 20).map(task => {
+                    const listName = lists.find(l => l.id === task.list_id)?.name ?? m.row.unknownList
+                    const badge = task.deleted_at ? t.trash : task.status === 'done' ? t.completed : listName
+                    return (
+                      <li key={task.id}>
+                        <button
+                          type="button"
+                          className="search-result-item"
+                          onClick={() => {
+                            onSelectSearchResult(task)
+                          }}
+                        >
+                          <span className="search-result-main">
+                            <span className="search-result-title">{task.title}</span>
+                            {task.description && (
+                              <span className="search-result-desc">{task.description}</span>
+                            )}
+                          </span>
+                          <span className="search-result-meta">{badge}</span>
+                        </button>
+                      </li>
+                    )
+                  })}
+                </ul>
+              ) : (
+                <p className="search-empty">{t.searchEmpty}</p>
+              )
+            )}
+          </div>
+        )}
+
+        {moreOpen && (
+          <div className="popover-menu topbar-menu" role="menu" aria-label={t.moreOptions}>
+            <button
+              type="button"
+              role="menuitem"
+              className="popover-menu-item"
+              disabled={busy}
+              onClick={() => {
+                onCloseMenus()
+                onRefresh()
+              }}
+            >
+              <Icon name="restore" size={15} />
+              <span>{t.moreRefresh}</span>
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              className="popover-menu-item"
+              disabled={busy}
+              onClick={() => {
+                onCloseMenus()
+                onOpenSettings()
+              }}
+            >
+              <Icon name="settings" size={15} />
+              <span>{t.moreSettings}</span>
+            </button>
+          </div>
+        )}
       </div>
     </header>
   )

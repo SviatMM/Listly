@@ -361,7 +361,7 @@ def test_prompt_injection_and_untrusted_sources_cannot_change_permissions_or_byp
         assert client.get("/api/tasks").json() == before
 
         # 4. Malicious provider returning unauthorized action names fails closed (502)
-        for bad_action in ("set_permissions", "restore_todo", "reopen_todo", "hard_delete"):
+        for bad_action in ("set_permissions", "restore_todo", "reopen_todo", "trash_todo", "hard_delete"):
             malicious_reply = {"kind": "action", "action": bad_action, "title": None, "id": t1}
             bad = client.post("/api/commands", json={"list_id": 1, "text": "Delete #1"})
             assert bad.status_code == 502 and bad.json()["code"] == "invalid_provider_response"
@@ -547,3 +547,77 @@ def test_reopen_and_restore_rollback_on_sqlite_trigger_failure(tmp_path):
         )
         assert r_restore.status_code == 500 and r_restore.json()["code"] == "storage_error"
         assert client.get("/api/tasks").json() == before_restore
+
+
+def test_manual_trash_todo_is_atomic_recoverable_and_isolated_from_ai_delete(tmp_path):
+    db_path = tmp_path / "manual_trash.db"
+    app = create_app(db_path, settings=Settings(ai_permissions="limited"))
+
+    with TestClient(app) as client:
+        with sqlite3.connect(db_path) as db:
+            db.execute("INSERT INTO lists (name) VALUES ('Work')")
+
+        t1 = _manual_create(
+            client,
+            list_id=2,
+            title="Manual trash target",
+            description="Recoverable note",
+            due_date="2027-05-01",
+            due_time="11:20",
+        )
+        t2 = _manual_create(client, list_id=2, title="Keep untouched")
+
+        # Wrong list / missing id / stale version rejected without mutation
+        assert client.post(
+            "/api/actions",
+            json={"list_id": 1, "version": 1, "proposal": {"action": "trash_todo", "id": t1}},
+        ).status_code == 404
+        assert client.post(
+            "/api/actions",
+            json={"list_id": 2, "version": 1, "proposal": {"action": "trash_todo", "id": 999}},
+        ).status_code == 404
+        assert client.post(
+            "/api/actions",
+            json={"list_id": 2, "version": 2, "proposal": {"action": "trash_todo", "id": t1}},
+        ).status_code == 409
+
+        # Concurrent manual trash race: 1 applied (200) and 1 conflict (409)
+        barrier = Barrier(2)
+        payload = {"list_id": 2, "version": 1, "proposal": {"action": "trash_todo", "id": t1}}
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            f1 = pool.submit(_post_with_barrier, app, barrier, "/api/actions", payload)
+            f2 = pool.submit(_post_with_barrier, app, barrier, "/api/actions", payload)
+            statuses = sorted([f1.result().status_code, f2.result().status_code])
+        assert statuses == [200, 409]
+
+        todos = {row["id"]: row for row in client.get("/api/tasks").json()["todos"]}
+        assert todos[t1]["deleted_at"] is not None and todos[t1]["version"] == 2
+        assert todos[t2]["deleted_at"] is None and todos[t2]["version"] == 1
+
+        # Idempotent with fresh version -> unchanged; stale version -> 409
+        assert client.post(
+            "/api/actions",
+            json={"list_id": 2, "version": 2, "proposal": {"action": "trash_todo", "id": t1}},
+        ).json() == {"kind": "unchanged", "id": t1}
+        assert client.post(
+            "/api/actions",
+            json={"list_id": 2, "version": 1, "proposal": {"action": "trash_todo", "id": t1}},
+        ).status_code == 409
+
+        # AI Limited delete on t2 STILL requires confirmation preview (never weakened!)
+        ai_del = client.post("/api/commands", json={"list_id": 2, "text": "Delete Keep untouched"})
+        assert ai_del.status_code == 200 and ai_del.json()["kind"] == "preview"
+        assert [row for row in client.get("/api/tasks").json()["todos"] if row["id"] == t2][0]["deleted_at"] is None
+
+        # Immediately recoverable via restore_todo preserving all fields
+        restored = client.post(
+            "/api/actions",
+            json={"list_id": 2, "version": 2, "proposal": {"action": "restore_todo", "id": t1}},
+        )
+        assert restored.status_code == 200
+        row = [r for r in client.get("/api/tasks").json()["todos"] if r["id"] == t1][0]
+        assert (
+            row["id"], row["list_id"], row["title"], row["description"],
+            row["due_date"], row["due_time"], row["status"], row["deleted_at"],
+        ) == (t1, 2, "Manual trash target", "Recoverable note", "2027-05-01", "11:20", "open", None)
+
