@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { afterEach, it } from 'node:test'
-import { applyTaskAction, createTask, resolveDelete, sendCommand } from '../src/api.ts'
+import { applyTaskAction, createTask, resolveDelete, sendCommand, fileSelectionError, sendFileCommand } from '../src/api.ts'
 
 const originalFetch = globalThis.fetch
 afterEach(() => { globalThis.fetch = originalFetch })
@@ -153,4 +153,19 @@ it('checks the exact next calendar day and clock before opening a scheduled draf
     globalThis.fetch = async () => Response.json({ ...draft, ...patch })
     await assert.rejects(send(), TypeError)
   }
+})
+
+
+it('accepts only individual bounded attachments and never posts a rejected selection', async () => {
+  const file = { name: 'brief.docx', size: 5 * 1024 * 1024 } as File
+  assert.equal(fileSelectionError([file, file, file]), null)
+  let sent = false
+  globalThis.fetch = async () => { sent = true; throw new Error() }
+  for (const files of [[file, file, file, file], [{ ...file, size: file.size + 1 }], [{ ...file, size: 0 }],
+    [{ ...file, webkitRelativePath: 'folder/brief.docx' }], [{ ...file, name: '.env.txt' }],
+    [{ ...file, name: 'credentials.json' }], [{ ...file, name: 'photo.svg' }]]) {
+    assert.ok(fileSelectionError(files as File[]))
+    await assert.rejects(sendFileCommand(1, 'Create a task', files as File[]))
+  }
+  assert.equal(sent, false)
 })

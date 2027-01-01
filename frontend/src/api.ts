@@ -275,6 +275,59 @@ function isTaskAction(value: unknown): value is TaskAction {
   return value === 'complete_todo' || value === 'delete_todo'
 }
 
+function readDraft(result: Record<string, unknown>, listId: number, localDate?: string): TitleDraft {
+  if (result.list_id !== listId || !isNonEmptyString(result.title) || Array.from(result.title).length > 500 ||
+    /[\x00-\x1f\x7f\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/.test(result.title)) throw new TypeError('Invalid title suggestion.')
+  if (localDate) {
+    if (Object.keys(result).length !== 5 || !isCalendarDate(result.due_date) ||
+      typeof result.due_time !== 'string' || !/^([01]\d|2[0-3]):[0-5]\d$/.test(result.due_time) ||
+      Date.parse(result.due_date) - Date.parse(localDate) !== 86400000) throw new TypeError('Invalid deadline.')
+    return { kind: 'draft', list_id: listId, title: result.title, due_date: result.due_date, due_time: result.due_time }
+  }
+  if (Object.keys(result).length !== 3) throw new TypeError('Invalid title suggestion.')
+  return { kind: 'draft', list_id: listId, title: result.title }
+}
+
+export const fileTypes = '.jpg,.jpeg,.png,.webp,.pdf,.docx,.md,.json,.txt'
+
+export function fileSelectionError(files: File[]): string | null {
+  if (files.length > 3) return 'Choose up to three files.'
+  for (const file of files) {
+    if (file.webkitRelativePath || !fileTypes.split(',').includes(file.name.slice(file.name.lastIndexOf('.')).toLowerCase()) ||
+        file.name.length > 180 || file.name.startsWith('.') || /[/\\\x00-\x1f\u202a-\u202e]|(?:^|[._-])(?:secrets?|credentials?|passwords?|env)\b/i.test(file.name)) {
+      return 'Choose a non-sensitive JPG, PNG, WebP, PDF, DOCX, MD, JSON or TXT file.'
+    }
+    if (!file.size || file.size > 5 * 1024 * 1024) return 'Each file must be non-empty and at most 5 MiB.'
+  }
+  return null
+}
+
+function encodeFile(file: File) {
+  return new Promise<string>((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onerror = reader.onabort = () => reject(new Error('Cannot read this file. Choose it again.'))
+    reader.onload = () => resolve(String(reader.result).split(',')[1])
+    reader.readAsDataURL(file)
+  })
+}
+
+export async function sendFileCommand(listId: number, text: string, files: File[]): Promise<TitleDraft | Clarification> {
+  const error = fileSelectionError(files)
+  if (error || !files.length || !text.trim()) throw new Error(error ?? 'Include a command and files.')
+  const uploads = await Promise.all(files.map(async file => ({
+    name: file.name, mime: file.type, data: await encodeFile(file),
+  })))
+  const result = await requestJson('/api/commands/attachments', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ list_id: listId, text, files: uploads }),
+  }, 30_000)
+  if (result.kind === 'draft') return readDraft(result, listId)
+  if (result.kind === 'clarify' && Array.isArray(result.candidates) && result.candidates.length === 0 &&
+      Object.keys(result).length === 2) return { kind: 'clarify', candidates: [] }
+  throw new TypeError('Invalid file suggestion.')
+}
+
 export async function sendCommand(
   listId: number,
   text: string,
@@ -286,18 +339,7 @@ export async function sendCommand(
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ list_id: listId, text, local_date: localDate }),
   }, timeoutMs)
-  if (result.kind === 'draft') {
-    if (result.list_id !== listId || !isNonEmptyString(result.title) || Array.from(result.title).length > 500 ||
-      /[\x00-\x1f\x7f\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/.test(result.title)) throw new TypeError('Invalid title suggestion.')
-    if (localDate) {
-      if (Object.keys(result).length !== 5 || !isCalendarDate(result.due_date) ||
-        typeof result.due_time !== 'string' || !/^([01]\d|2[0-3]):[0-5]\d$/.test(result.due_time) ||
-        Date.parse(result.due_date) - Date.parse(localDate) !== 86400000) throw new TypeError('Invalid deadline.')
-      return { kind: 'draft', list_id: listId, title: result.title, due_date: result.due_date, due_time: result.due_time }
-    }
-    if (Object.keys(result).length !== 3) throw new TypeError('Invalid title suggestion.')
-    return { kind: 'draft', list_id: listId, title: result.title }
-  }
+  if (result.kind === 'draft') return readDraft(result, listId, localDate)
   if (result.kind === 'clarify' && Array.isArray(result.candidates)) {
     const validAction = result.candidates.length === 0
       ? (result.action === undefined || isTaskAction(result.action))

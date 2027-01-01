@@ -229,6 +229,50 @@ button { padding: 0; }
   background: var(--line);
   border-radius: 11px;
 }
+.command-island button.file-send { width: 49px; border-radius: 13px; font-size: 12px; }
+.command-island button.file-send:disabled { opacity: .55; }
+.app:has(.attachments) .command-island { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
+.attachments {
+  flex: none;
+  align-self: center;
+  width: min(480px, 100% - 170px);
+  margin: -7px 0 7px;
+  padding: 8px 14px 10px;
+  background: var(--bg-canvas);
+  border-radius: 0 0 17px 17px;
+  color: var(--ink-2);
+  font-size: 12px;
+}
+.attachments ul { display: flex; gap: 10px; margin: 0; padding: 0; list-style: none; }
+.attachments li { position: relative; width: 92px; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); justify-items: center; gap: 3px; }
+.attachments li :is(img, span[aria-hidden]) {
+  width: 48px;
+  height: 48px;
+  object-fit: cover;
+  display: grid;
+  place-items: center;
+  background: var(--bg-active);
+  border-radius: 8px;
+  font-size: 11px;
+  font-weight: 600;
+}
+.attachments li span.document-card { background: #fff; color: #242424; border: 1px solid var(--line); }
+.attachment-name { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.attachments button {
+  position: absolute;
+  top: -5px;
+  right: 0;
+  width: 24px;
+  height: 24px;
+  display: grid;
+  place-items: center;
+  background: var(--bg-surface);
+  color: var(--ink);
+  border-radius: 50%;
+  border: 1px solid var(--line-strong);
+}
+.attachments button:enabled:hover { background: var(--bg-active); }
+.attachments p { margin: 6px 0 0; line-height: 1.35; }
 .command-island button[aria-disabled=true] { color: var(--ink-3); cursor: help; }
 .island-feedback {
   align-self: center;
@@ -984,6 +1028,7 @@ h1 { width: fit-content; max-width: 100%; border-radius: 6px; font-size: 34px; l
 }
 @media (max-width: 640px) {
   .topbar { padding: 0 8px; }
+  .attachments { align-self: start; margin-left: 48px; width: calc(100% - 116px); }
   .sidebar-title button:first-child { padding: 0 6px; }
   .nav-item { padding: 0 6px; gap: 4px; font-size: 13px; }
   .command-island { left: 48px; transform: none; width: calc(100% - 116px); font-size: 12px; padding-left: 10px; }

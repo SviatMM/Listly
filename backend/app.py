@@ -10,6 +10,7 @@ from fastapi.responses import JSONResponse
 
 from . import store
 from .actions import ActionError, Actions
+from .attachments import read_file_body, suggest_task
 from .audio import read_bounded_audio_request
 from .commands import ProposeFn, handle_command
 from .config import RuntimeSettings, Settings
@@ -133,7 +134,7 @@ def create_app(
 
     @app.exception_handler(ActionError)
     async def action_error(request: Request, exc: ActionError):
-        hdrs = NO_STORE_HEADERS if request.url.path == "/api/settings" else None
+        hdrs = NO_STORE_HEADERS if request.url.path in ("/api/settings", "/api/commands/attachments") else None
         return error(exc.status, exc.code, str(exc), headers=hdrs)
 
     @app.exception_handler(Exception)
@@ -183,6 +184,19 @@ def create_app(
             mode=cfg.action_mode,
             instructions=cfg.instructions,
         )
+
+    @app.post("/api/commands/attachments")
+    async def attached_command(request: Request):
+        _check_local_origin(request)
+        cfg = runtime.snapshot()
+        if cfg.action_mode != "live":
+            raise ActionError(409, "demo", "Demo cannot read files. No files sent to OpenAI.")
+        provider = resolve_command_provider(cfg)
+        if not isinstance(provider, OpenAICommandProvider):
+            raise ActionError(503, "unavailable", "Choose a supported OpenAI model in Settings → AI.")
+        raw = await read_file_body(request)
+        result = await asyncio.to_thread(suggest_task, raw, path, provider, cfg.instructions)
+        return JSONResponse(content=result, headers=NO_STORE_HEADERS)
 
     @app.post("/api/transcribe")
     async def transcribe(request: Request):

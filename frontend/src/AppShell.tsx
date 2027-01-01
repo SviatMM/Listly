@@ -6,6 +6,8 @@ import {
   readTasks,
   resolveDelete,
   sendCommand,
+  fileSelectionError,
+  sendFileCommand,
   transcribeAudio,
   updateSettings,
   type Clarification,
@@ -20,6 +22,7 @@ import {
 import { Settings } from './Settings'
 import { Calendar } from './Calendar'
 import { readPreferences, savePreferences, type Preferences } from './preferences'
+import { Attachments } from './Attachments'
 import { TaskIsland } from './TaskIsland'
 import { TaskRow } from './TaskRow'
 import { timeError } from './timeInput'
@@ -105,6 +108,7 @@ export function AppShell() {
   const commandInput = useRef<HTMLInputElement>(null)
   const cancelVoiceButton = useRef<HTMLButtonElement>(null)
   const stopVoiceButton = useRef<HTMLButtonElement>(null)
+  const [files, setFiles] = useState<File[]>([])
   const [feedback, setFeedback] = useState<{ text: string; error: boolean }>()
   const [notice, setNotice] = useState('')
   const [noticeAction, setNoticeAction] = useState<NoticeAction | null>(null)
@@ -602,7 +606,10 @@ export function AppShell() {
       } else {
         setHasUnconfirmedDraft(false)
       }
-      if (reviewTitle) setCommand('')
+      if (reviewTitle) {
+        setFiles([])
+        setCommand('')
+      }
       pendingFocus.current = reviewTitle ? 'command' : 'form'
       formDialog.current?.close(verified ? '' : 'unconfirmed')
       if (verified) {
@@ -902,6 +909,14 @@ export function AppShell() {
     setError('')
     pendingFocus.current = 'command'
     try {
+      if (files.length && mode !== 'live') {
+        hint('Demo cannot interpret attachments. Remove them to send a text command.')
+        return
+      }
+      if (files.length && hasUnconfirmedDraft) {
+        hint('Review the previous draft in Add task before sharing files.')
+        return
+      }
       if (!choice && mode === 'live' && settings && !settings.llm_ready) {
         hint('Set the API key and save a command model in Settings → AI.')
         return
@@ -912,6 +927,7 @@ export function AppShell() {
       const tomorrow = /(?:^|[^\p{L}\d_])(завтра|tomorrow)(?:$|[^\p{L}\d_])/iu.exec(command)
       const result = choice && choices?.action
         ? await applyTaskAction(listId, choice.version, choices.action, choice.id)
+        : files.length ? await sendFileCommand(listId, command.trim(), files)
         : await sendCommand(listId, command.trim(), undefined, tomorrow ? getLocalIsoDate() : undefined)
       if (result.kind === 'draft') {
         if (hasUnconfirmedDraft) {
@@ -927,6 +943,7 @@ export function AppShell() {
         setChoices(result)
         hint(result.candidates.length
           ? 'Choose the task you meant.'
+          : files.length ? 'Ask for one task, for example “Create a task from this file”.'
           : tomorrow ? /завтра/i.test(command)
             ? 'Уточніть одну задачу й час, наприклад «Завтра о 11:00 піти в зал».'
             : 'Specify one task and time, for example “Tomorrow at 11:00 go to the gym”.'
@@ -951,6 +968,11 @@ export function AppShell() {
         setCommand('')
       }
     } catch (err) {
+      if (files.length) {
+        islandError(err instanceof TypeError ? 'Could not verify the file suggestion. No task was created.'
+          : err instanceof Error ? err.message : 'Could not process files.')
+        return
+      }
       await refresh()
       islandError(formatRecoveryError(err, 'Command result uncertain. Check the list before retrying.'))
     } finally {
@@ -1122,11 +1144,29 @@ export function AppShell() {
             if (!text.trim()) voiceListIdRef.current = null
             clearNotice()
           }}
+          fileCount={files.length}
+          onAttach={selection => {
+            clearNotice()
+            const next = [...files, ...selection]
+            const problem = fileSelectionError(next)
+            if (problem) islandError(problem)
+            else setFiles(next)
+            commandInput.current?.focus()
+          }}
+          onSendHint={() => { if (mode === 'live') hint('Use the Send button to include the selected files.') }}
           onSend={() => void runCommand()}
           onStartVoice={() => void startVoice()}
           onStopVoice={stopVoice}
           onCancelVoice={() => cancelVoice()} />
       </TopBar>
+      {!!files.length && (
+        <Attachments files={files} live={mode === 'live'} busy={busy || voiceState !== 'idle'}
+          remove={index => {
+            setFiles(files.filter((_, i) => i !== index))
+            clearNotice()
+            commandInput.current?.focus()
+          }} />
+      )}
       {feedback && (
         <div className="island-feedback" role={feedback.error ? 'alert' : 'status'}>
           {feedback.text}

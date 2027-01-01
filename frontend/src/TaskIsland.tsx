@@ -1,5 +1,5 @@
-import type { RefObject } from 'react'
-import type { ActionMode } from './api'
+import { useRef, type RefObject } from 'react'
+import { fileTypes, type ActionMode } from './api'
 import { Icon } from './icons'
 import { formatRecordingTime, type VoiceState } from './voice'
 
@@ -15,6 +15,9 @@ export function TaskIsland({
   voiceState,
   recordingSeconds,
   onEdit,
+  fileCount,
+  onAttach,
+  onSendHint,
   onSend,
   onStartVoice,
   onStopVoice,
@@ -31,11 +34,15 @@ export function TaskIsland({
   voiceState: VoiceState
   recordingSeconds: number
   onEdit: (text: string) => void
+  fileCount: number
+  onAttach: (files: File[]) => void
+  onSendHint: () => void
   onSend: () => void
   onStartVoice: () => void
   onStopVoice: () => void
   onCancelVoice: () => void
 }) {
+  const picker = useRef<HTMLInputElement>(null)
   const voiceActive = voiceState !== 'idle'
   const islandClass = voiceState === 'recording' ? 'command-island is-recording' : 'command-island'
   const dictateTitle = mode === 'mock'
@@ -47,15 +54,22 @@ export function TaskIsland({
   return (
     <form className={islandClass} aria-busy={busy || voiceState === 'requesting' || voiceState === 'transcribing'} onSubmit={event => {
       event.preventDefault()
-      if (!busy && !voiceActive && listName && text.trim()) onSend()
+      if (fileCount) onSendHint()
+      else if (!busy && !voiceActive && listName && text.trim()) onSend()
     }}>
       <Icon name="waveform" size={20} className={voiceState === 'recording' ? 'island-wave-active' : undefined} />
       <input ref={inputRef} value={text} disabled={!listName} readOnly={busy} hidden={voiceActive}
         aria-label={`Task command in ${listName ?? 'current list'}`}
         placeholder={`Type a task in ${listName ?? 'Inbox'}`}
-        title="Enter one command, such as “Add tea tomorrow at 11:00”. Press Enter to send."
+        title={fileCount ? 'Review files and use Send.' : 'Enter one command, such as “Add tea tomorrow at 11:00”. Press Enter to send.'}
         maxLength={500} autoComplete="off" enterKeyHint="send"
         onChange={event => onEdit(event.target.value)} />
+      <input hidden type="file" multiple ref={picker} accept={fileTypes} disabled={busy || voiceActive}
+        onChange={event => {
+          const files = Array.from(event.target.files ?? [])
+          event.target.value = ''
+          if (files.length) onAttach(files)
+        }} />
 
       {voiceActive ? (
         <>
@@ -106,12 +120,16 @@ export function TaskIsland({
         </>
       ) : (
         <>
-          <button type="button" disabled aria-label="Attach" title="Attach unavailable">
+          <button type="button" disabled={busy || fileCount >= 3} aria-label="Attach" title="Choose files · up to 3, 5 MiB each"
+            onClick={() => picker.current?.click()}>
             <Icon name="plus" size={16} />
           </button>
           {text.trim() ? (
-            <button type="submit" disabled={busy || !listName} aria-label="Send command">
-              <Icon name="chevronRight" size={16} />
+            <button type={fileCount ? 'button' : 'submit'} onClick={fileCount ? onSend : undefined}
+              disabled={busy || !listName || (fileCount > 0 && mode !== 'live')} aria-label="Send command"
+              aria-describedby={fileCount ? 'attachment-disclosure' : undefined}
+              className={fileCount ? 'file-send' : undefined}>
+              {fileCount ? 'Send' : <Icon name="chevronRight" size={16} />}
             </button>
           ) : (
             <button

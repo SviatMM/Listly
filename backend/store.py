@@ -107,6 +107,11 @@ def soft_delete_todo(path: Path, list_id: int, task_id: int, version: int) -> st
         return "applied" if changed == 1 else "conflict"
 
 
+def list_exists(path: Path, list_id: int) -> bool:
+    with connection(path) as db:
+        return db.execute("SELECT 1 FROM lists WHERE id = ?", (list_id,)).fetchone() is not None
+
+
 def command_candidates(path: Path, list_id: int) -> list[dict] | None:
     with connection(path) as db:
         db.execute("BEGIN")
