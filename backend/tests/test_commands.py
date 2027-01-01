@@ -293,6 +293,7 @@ def test_invalid_or_ambiguous_schedule_never_executes(api):
     ("Add call Mom at 11 AM tomorrow", "call Mom", "2027-01-01", "11:00"),
     ("Add call Mom for tomorrow at 11 AM", "call Mom", "2027-01-01", "11:00"),
     ("Додай зателефонувати мені о 11:00", "зателефонувати мені", "2026-12-31", "11:00"),
+    ("Додай спати на 23.00", "спати", "2026-12-31", "23:00"),
 ])
 def test_natural_time_only_today_and_word_order_drafts(api, text, title, due_date, due_time):
     before = snapshot(api)
@@ -334,6 +335,15 @@ def test_natural_time_only_today_and_word_order_drafts(api, text, title, due_dat
     "Add meeting Monday at 11 AM",
     "Додай зустріч у п'ятницю на 18:00",
     "Додай зустріч 5 травня о 11:00",
+    "Додай зустріч у травні о 11:00",
+    "Додай зустріч на вихідні о 11:00",
+    "Додай зустріч через тиждень о 11:00",
+    "Додай ліки щодня о 9:00",
+    "Add meeting in May at 11 AM",
+    "Add meeting on Mon at 11 AM",
+    "Add gym in a week at 11 AM",
+    "Add pills daily at 9 AM",
+    "Add meeting after tomorrow at 11 AM",
     "Add gym on 2027-01-05 at 11:00",
     # Conversational non-commands, split titles, negation, compound, bulk, non-create
     "hello at 11:00",

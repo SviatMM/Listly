@@ -163,6 +163,7 @@ it('detects scheduled create cues and enforces exact local day on time-only and 
     'Today at 23:00 sleep',
     'Додай на одинадцяту ранку зал',
     'Додай чай сьогодні в 12 00',
+    'Додай спати на 23.00',
     'Завтра о 11:00 піти в зал',
   ]) {
     assert.equal(hasScheduledCreateCue(text), true, text)
@@ -177,6 +178,12 @@ it('detects scheduled create cues and enforces exact local day on time-only and 
     'Complete Meeting at 11:00',
     'Delete Meeting at 11:00',
     'Будь ласка, видали Tea tomorrow at 11:00',
+    'I want to complete Meeting at 11:00',
+    'I need to delete Meeting at 11:00',
+    'Мені треба видалити Meeting at 11:00',
+    'Хочу завершити Meeting at 11:00',
+    "Let's complete Meeting at 11:00",
+    'Hi, listly, can you, please delete Meeting at 11:00',
   ]) {
     assert.equal(hasScheduledCreateCue(text), false, text)
   }

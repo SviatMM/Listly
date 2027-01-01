@@ -27,6 +27,7 @@ VERBS = {
 NATURAL_VERBS = {
     **VERBS,
     "додати": "create_todo", "створити": "create_todo", "запиши": "create_todo", "записати": "create_todo",
+    "напиши": "create_todo", "написати": "create_todo",
     "завершити": "complete_todo", "виконати": "complete_todo", "познач": "complete_todo",
     "відміть": "complete_todo", "закрий": "complete_todo", "finish": "complete_todo",
     "mark": "complete_todo", "check": "complete_todo",
@@ -375,14 +376,23 @@ def _bounded_provider_candidates(
 
 SUPPORTED_DAY = re.compile(r"\b(сьогодні|today|завтра|tomorrow)\b", re.I)
 UNSUPPORTED_DATE = re.compile(
-    r"\b(?:післязавтра|позавчора|вчора|учора|yesterday|day\s+after\s+tomorrow"
+    r"\b(?:післязавтра|позавчора|вчора|учора|yesterday|after\s+tomorrow"
     r"|monday|tuesday|wednesday|thursday|friday|saturday|sunday"
-    r"|понеділок|понеділка|вівторок|вівторка|середа|середу|середи|четвер|четверга"
-    r"|п'ятниця|п'ятницю|п'ятниці|субота|суботу|суботи|неділя|неділю|неділі"
-    r"|січня|лютого|березня|квітня|травня|червня|липня|серпня|вересня|жовтня|листопада|грудня"
+    r"|mon|tue|tues|wed|thu|thur|thurs|fri|sat|(?:on|next|this|every)\s+sun"
+    r"|понеділ(?:ок|ка|ку)|вівтор(?:ок|ка|ку)|серед(?:а|у|и)|четвер(?:га|гу)?|п'ятниц(?:я|ю|і)|субот(?:а|у|и)|неділ(?:я|ю|і)"
+    r"|january|february|march|april|may|june|july|august|september|october|november|december"
+    r"|jan|feb|mar|apr|jun|jul|aug|sep|sept|oct|nov|dec"
+    r"|січ(?:ень|ня|ні)|лют(?:ий|ого|ому)|берез(?:ень|ня|ні)|квіт(?:ень|ня|ні)|трав(?:ень|ня|ні)|черв(?:ень|ня|ні)"
+    r"|лип(?:ень|ня|ні)|серп(?:ень|ня|ні)|верес(?:ень|ня|ні)|жовт(?:ень|ня|ні)|листопад(?:а|і)?|груд(?:ень|ня|ні)"
     r"|next\s+(?:week|month|year|day|morning|evening|afternoon|night|weekend)"
     r"|наступн\w*\s+(?:тижн\w*|місяц\w*|дн\w*|вихідн\w*)"
-    r"|weekend|вихідних|через\s+\w+\s+дн\w*|in\s+\w+\s+days?)\b"
+    r"|weekend|вихідн(?:і|их|ими)"
+    r"|через\s+(?:\w+\s+)?(?:день|дні|днів|тиждень|тижні|тижнів|місяць|місяці|місяців|рік|роки|років)"
+    r"|in\s+(?:a|an|\w+)\s+(?:days?|weeks?|months?|years?)"
+    r"|daily|weekly|monthly|yearly|everyday|every\s+(?:day|week|month|year|morning|evening|night"
+    r"|monday|tuesday|wednesday|thursday|friday|saturday|sunday|mon|tue|tues|wed|thu|thur|thurs|fri|sat|sun)"
+    r"|щодня|щоденно|кожен\s+день|кожного\s+дня|щотижня|щомісяця|щороку|щоранку|щовечора"
+    r"|щопонеділка|щовівторка|щосереди|щочетверга|щоп'ятниці|щосуботи|щонеділі)\b"
     r"|\d{4}-\d\d-\d\d",
     re.I,
 )
@@ -418,7 +428,7 @@ _TIME_PERIOD = (
 )
 TIME_EXPR = re.compile(
     r"(?:"
-    rf"(?P<prep_s>{_TIME_PREP})(?P<h_s>\d{{1,2}})\s+(?P<m_s>\d{{2}})\b(?P<p_s>{_TIME_PERIOD})?"
+    rf"(?P<prep_s>{_TIME_PREP})(?P<h_s>\d{{1,2}})[ .](?P<m_s>\d{{2}})\b(?P<p_s>{_TIME_PERIOD})?"
     rf"|(?P<prep_c>{_TIME_PREP})?(?P<h_c>(?<![:\w-])\d{{1,2}}):(?P<m_c>\d{{2}})\b(?P<p_c>{_TIME_PERIOD})?"
     rf"|(?P<prep_p>{_TIME_PREP})?(?P<h_p>(?<![:\w-])(?:\d{{1,2}}|{HOUR_WORDS}))(?P<p_p>{_TIME_PERIOD})"
     r")(?=$|\s|,|\x1f)",
@@ -426,7 +436,7 @@ TIME_EXPR = re.compile(
 )
 TIME_CUE = re.compile(
     r"\d+:\d+"
-    r"|\b(?:о|об|в|у|на|at)\s+\d{1,2}\s+\d{2}\b"
+    r"|\b(?:о|об|в|у|на|at)\s+\d{1,2}[ .]\d{2}\b"
     rf"|\b(?:\d{{1,2}}(?::\d{{2}})?\s*|(?:{HOUR_WORDS})\s+)[ap]\.?m\.?(?=$|\s|[.,!?;:])"
     rf"|\b(?:\d{{1,2}}(?::\d{{2}})?|{HOUR_WORDS})(?:\s+годин[іуа]?)?\s+(?:ранку|вечора|дня|ночі)\b"
     rf"|\b(?:\d{{1,2}}(?::\d{{2}})?|{HOUR_WORDS})(?:\s+o'clock)?\s+in\s+the\s+(?:morning|evening|afternoon|night)\b"

@@ -13,7 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from . import store
 from .actions import ActionError
-from .commands import BULK_COMMAND, CREATE_PREFIX, NATURAL_VERBS, SCHEDULE, _word_tokens
+from .commands import BULK_COMMAND, CREATE_PREFIX, NATURAL_VERBS, _has_schedule_cue, _word_tokens
 from .providers import OpenAICommandProvider, ProviderResponseError
 from .schemas import CommandRequest, CreateProposal
 
@@ -173,9 +173,10 @@ def suggest_task(raw: bytearray, path: Path, provider: OpenAICommandProvider, pr
         raise ActionError(404, "not_found", "The selected list does not exist.")
     clarify = {"kind": "clarify", "candidates": []}
     # No selection, change, deletion, links, implicit deadlines or batches from attachments.
-    tail = CREATE_PREFIX.sub("", body.text)
-    if (body.local_date or tail == body.text or re.search(r"[#№;\r\n]|://|\b(tasks|todos|задачі|завданнями|усі|всі|each|multiple)\b", tail, re.I)
-            or SCHEDULE.search(tail) or BULK_COMMAND.search(body.text)
+    tail = CREATE_PREFIX.sub("", body.text).strip()
+    if (body.local_date or not tail or tail == body.text
+            or re.search(r"[#№;\r\n]|://|\b(tasks|todos|задачі|завданнями|усі|всі|each|multiple)\b", tail, re.I)
+            or _has_schedule_cue(tail) or BULK_COMMAND.search(body.text)
             or any(word in NATURAL_VERBS for word in _word_tokens(tail))):
         return clarify
     check_sensitive((body.text + "\n" + preferences).encode())

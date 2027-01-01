@@ -283,15 +283,23 @@ const SPOKEN_HOUR_ALT =
 const UA_ORDINAL_HOUR_ALT =
   "першій|другій|третій|четвертій|п'ятій|шостій|сьомій|восьмій|дев'ятій|десятій|одинадцятій|дванадцятій|" +
   "першу|другу|третю|четверту|п'яту|шосту|сьому|восьму|дев'яту|десяту|одинадцяту|дванадцяту"
-const LEADING_NON_CREATE_VERB = new RegExp(
-  '^(?:(?:please|pls|could\\s+you|can\\s+you|would\\s+you|hey|hi|listly|just|kindly|будь\\s+ласка|можеш|можете|привіт|просто)(?:,\\s*|\\s+)){0,3}' +
-  '(?:complete|finish|mark|check|delete|remove|trash|заверши|завершити|виконай|виконати|познач|відміть|закрий|видали|видалити|прибери|прибрати)(?:$|[^\\p{L}\\d_])',
-  'iu',
-)
+// Mirrors backend/commands.py POLITE_WORDS and complete/delete NATURAL_VERBS so
+// non-create actions on clock-titled tasks never send local_date.
+const POLITE_PREFIX_WORDS = new Set([
+  'please', 'pls', 'could', 'can', 'would', 'you', 'hey', 'hi', 'listly', 'just', 'kindly',
+  'i', 'want', 'need', 'to', "let's", 'lets',
+  'будь', 'ласка', 'можеш', 'можете', 'привіт', 'просто', 'мені', 'хочу', 'треба', 'потрібно',
+  'задачу', 'завдання', 'task', 'todo',
+])
+const NON_CREATE_VERBS = new Set([
+  'complete', 'finish', 'mark', 'check', 'delete', 'remove', 'trash',
+  'заверши', 'завершити', 'виконай', 'виконати', 'познач', 'відміть', 'закрий',
+  'видали', 'видалити', 'прибери', 'прибрати',
+])
 const SCHEDULE_CUE_PATTERN = new RegExp(
   '(?:^|[^\\p{L}\\d_])(today|tomorrow|сьогодні|завтра|післязавтра)(?:$|[^\\p{L}\\d_])' +
   '|\\d{4}-\\d\\d-\\d\\d|\\d+:\\d+' +
-  '|(?:^|[^\\p{L}\\d_])(?:о|об|в|у|на|at)\\s+\\d{1,2}\\s+\\d{2}(?:$|[^\\p{L}\\d_])' +
+  '|(?:^|[^\\p{L}\\d_])(?:о|об|в|у|на|at)\\s+\\d{1,2}[ .]\\d{2}(?:$|[^\\p{L}\\d_])' +
   `|(?:^|[^\\p{L}\\d_])(?:\\d{1,2}(?::\\d{2})?\\s*|(?:${SPOKEN_HOUR_ALT})\\s+)[ap]\\.?m\\.?(?=$|\\s|[.,!?;:])` +
   `|(?:^|[^\\p{L}\\d_])(?:\\d{1,2}(?::\\d{2})?|${SPOKEN_HOUR_ALT})(?:\\s+годин[іуа]?)?\\s+(?:ранку|вечора|дня|ночі)(?:$|[^\\p{L}\\d_])` +
   `|(?:^|[^\\p{L}\\d_])(?:\\d{1,2}(?::\\d{2})?|${SPOKEN_HOUR_ALT})(?:\\s+o'clock)?\\s+in\\s+the\\s+(?:morning|evening|afternoon|night)(?:$|[^\\p{L}\\d_])` +
@@ -301,6 +309,16 @@ const SCHEDULE_CUE_PATTERN = new RegExp(
   '|(?:^|[^\\p{L}\\d_])(?:noon|midnight|опівдні|опівночі)(?:$|[^\\p{L}\\d_])',
   'iu',
 )
+
+function startsWithNonCreateVerb(folded: string): boolean {
+  for (const raw of folded.split(' ')) {
+    const token = raw.replace(/^[.,!?;:"'()[\]{}«»…—–\-“”‘’]+|[.,!?;:"'()[\]{}«»…—–\-“”‘’]+$/g, '').toLowerCase()
+    if (!token) continue
+    if (POLITE_PREFIX_WORDS.has(token)) continue
+    return NON_CREATE_VERBS.has(token)
+  }
+  return false
+}
 
 export function isTodayCommand(text: string): boolean {
   return /(?:^|[^\p{L}\d_])(сьогодні|today)(?:$|[^\p{L}\d_])/iu.test(text)
@@ -312,7 +330,7 @@ export function isTomorrowCommand(text: string): boolean {
 
 export function hasScheduledCreateCue(text: string): boolean {
   const folded = text.normalize('NFC').replace(/[\u2018\u2019\u02bc]/g, "'").trim().replace(/\s+/g, ' ')
-  if (!folded || LEADING_NON_CREATE_VERB.test(folded)) return false
+  if (!folded || startsWithNonCreateVerb(folded)) return false
   return SCHEDULE_CUE_PATTERN.test(folded)
 }
 

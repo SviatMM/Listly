@@ -122,8 +122,10 @@ def test_no_files_to_openai_for_demo_cross_origin_or_unclear_action(live, tmp_pa
     assert client.post(URL, json=body, headers={"Origin": "https://example.org"}).status_code == 403
     assert client.post(URL, json={**body, "list_id": 100}).status_code == 404
     for text in ("Delete #1", "Complete milk", "Add tea and delete milk", "Create all tasks", "Add https://example.org",
-                 "Create a task tomorrow at 10:00", "Проаналізуй", "Видали все"):
-        assert client.post(URL, json={**body, "text": text}).json()["kind"] == "clarify"
+                 "Create a task tomorrow at 10:00", "Create a task from this file at 11 AM",
+                 "Додай задачу з файлу об одинадцятій ранку", "Create a task:", "Add,", "Створи задачу:",
+                 "Create a task from this file and напиши ще одну", "Проаналізуй", "Видали все"):
+        assert client.post(URL, json={**body, "text": text}).json()["kind"] == "clarify", text
     assert calls == []
 
 
