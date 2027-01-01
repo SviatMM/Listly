@@ -125,3 +125,16 @@ it('rejects non-positive delete confirmation ids and whitespace action previews'
     await assert.rejects(applyTaskAction(1, 1, 'delete_todo', 5), TypeError)
   }
 })
+
+it('accepts a scoped plain-text title draft without executing a second request', async () => {
+  const draft = { kind: 'draft', list_id: 2, title: 'Buy tea' }
+  let calls = 0
+  globalThis.fetch = async () => { calls++; return Response.json(draft) }
+  assert.deepEqual(await sendCommand(2, 'Додай Купити чай'), draft)
+  assert.equal(calls, 1)
+  for (const patch of [{ list_id: 3 }, { title: ' ' }, { title: 'X'.repeat(501) },
+    { title: 'a\nb' }, { action: 'delete_todo' }, { id: 3 }]) {
+    globalThis.fetch = async () => Response.json({ ...draft, ...patch })
+    await assert.rejects(sendCommand(2, 'Додай Купити чай'), TypeError)
+  }
+})

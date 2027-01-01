@@ -25,6 +25,7 @@ export type ServerSettings = {
   has_stt_api_key: boolean
   model_name: string | null
   stt_model: string | null
+  instructions?: string
   speech_language: SpeechLanguage
   llm_ready: boolean
   stt_ready: boolean
@@ -37,6 +38,7 @@ export type SettingsUpdate = {
   clear_api_key?: boolean
   model_name?: string | null
   stt_model?: string | null
+  instructions?: string
   speech_language?: SpeechLanguage
 }
 
@@ -266,7 +268,8 @@ export async function resolveDelete(
 
 export type Candidate = Pick<Todo, 'id' | 'title' | 'version'>
 export type Clarification = { kind: 'clarify'; action?: TaskAction; candidates: Candidate[] }
-type CommandResult = AppliedCreate | AppliedTask | UnchangedTask | DeletePreview | Clarification
+type TitleDraft = { kind: 'draft'; title: string; list_id: number }
+type CommandResult = TitleDraft | AppliedCreate | AppliedTask | UnchangedTask | DeletePreview | Clarification
 
 function isTaskAction(value: unknown): value is TaskAction {
   return value === 'complete_todo' || value === 'delete_todo'
@@ -282,6 +285,12 @@ export async function sendCommand(
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ list_id: listId, text }),
   }, timeoutMs)
+  if (result.kind === 'draft') {
+    if (result.list_id !== listId || !isNonEmptyString(result.title) || Array.from(result.title).length > 500 ||
+      /[\x00-\x1f\x7f\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/.test(result.title) ||
+      Object.keys(result).length !== 3) throw new TypeError('Invalid title suggestion.')
+    return { kind: 'draft', list_id: listId, title: result.title }
+  }
   if (result.kind === 'clarify' && Array.isArray(result.candidates)) {
     const validAction = result.candidates.length === 0
       ? (result.action === undefined || isTaskAction(result.action))
@@ -351,6 +360,7 @@ function isServerSettings(value: unknown): value is ServerSettings {
     typeof value.has_stt_api_key === 'boolean' &&
     isNullableString(value.model_name) &&
     isNullableString(value.stt_model) &&
+    (value.instructions === undefined || (typeof value.instructions === 'string' && Array.from(value.instructions).length <= 500)) &&
     (value.speech_language === 'auto' || value.speech_language === 'uk' || value.speech_language === 'en') &&
     typeof value.llm_ready === 'boolean' &&
     typeof value.stt_ready === 'boolean' &&
@@ -376,7 +386,9 @@ export async function updateSettings(
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(patch),
   }, timeoutMs)
-  if (!isServerSettings(result)) throw new TypeError('Unconfirmed settings response.')
+  if (!isServerSettings(result) || (patch.instructions !== undefined && result.instructions !== patch.instructions)) {
+    throw new TypeError('Unconfirmed settings response.')
+  }
   return result
 }
 

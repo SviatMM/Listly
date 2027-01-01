@@ -3,7 +3,7 @@ import type { ServerSettings, SettingsUpdate, SpeechLanguage, TaskList } from '.
 import type { Preferences } from './preferences'
 import type { SettingsTab } from './TaskNavigation'
 import { Icon } from './icons'
-import { buildSettingsPatch, modelChoice, validateSettingsDraft } from './settingsDraft'
+import { buildSettingsPatch, instructionsError, MAX_INSTRUCTIONS, modelChoice, validateSettingsDraft } from './settingsDraft'
 import './settings.css'
 
 type Props = {
@@ -88,6 +88,8 @@ function ModelSettings({ settings, voice, onSave }: {
   const { options, initial, legacy } = modelChoice(voice, savedModel)
   const [model, setModel] = useState(initial)
   const [language, setLanguage] = useState(settings.speech_language)
+  const [instructions, setInstructions] = useState(settings.instructions ?? '')
+  const instructionIssue = instructionsError(instructions)
   const [setup, setSetup] = useState(false)
   const [invalid, setInvalid] = useState('')
   const keyField = useRef<HTMLInputElement>(null)
@@ -115,22 +117,30 @@ function ModelSettings({ settings, voice, onSave }: {
     if (setup) setupButton.current?.focus()
     setSetup(false)
     setModel(initial)
+    setInstructions(settings.instructions ?? '')
     setLanguage(settings.speech_language)
     setInvalid('')
   }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
+    if (!voice && instructionIssue) return
+    const changed = !voice && instructions.trim() !== (settings.instructions ?? '')
+    if (changed && settings.instructions === undefined) {
+      setInvalid('Restart the local API and reopen Settings to save instructions.')
+      return
+    }
     const apiKey = keyField.current?.value.trim() ?? ''
     const error = validateSettingsDraft({ apiKey, modelName: voice ? '' : model, sttModel: voice ? model : '' })
     setInvalid(error ?? '')
     if (error) return
     const ok = await onSave(buildSettingsPatch(voice
       ? { voice, model, language }
-      : { voice, model, apiKey }))
+      : { voice, model, apiKey, instructions: changed ? instructions : undefined }))
     if (ok) {
       setSetup(false)
       setModel(model.trim())
+      setInstructions(instructions.trim())
     }
   }
 
@@ -184,12 +194,14 @@ function ModelSettings({ settings, voice, onSave }: {
               }}>Remove saved key</button>}
             </section>
           )}
-          <h2>Instructions</h2>
-          <p>Built-in rules · Read only</p>
-          <div className="setting-panel instructions">
-            Process one task at a time. Ask for clarification when the target is ambiguous.
-            Always confirm before moving a task to Trash.
-          </div>
+          <h2><label htmlFor="title-instructions">Instructions</label></h2>
+          <p id="instructions-help">In Live, OpenAI uses these preferences for new task titles only. Review before creating.</p>
+          <textarea className="instructions" id="title-instructions" value={instructions}
+            placeholder="Write short task titles in English. Start with a verb."
+            aria-describedby="instructions-help instructions-count" aria-invalid={!!instructionIssue}
+            onChange={event => { setInstructions(event.target.value); setInvalid('') }} />
+          <p id="instructions-count">{Array.from(instructions).length} / {MAX_INSTRUCTIONS}</p>
+          {instructionIssue && <p role="alert">{instructionIssue}</p>}
         </>
       )}
       <p id="model-help">{help}{!savedModel && model && ' Save to apply.'}</p>

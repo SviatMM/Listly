@@ -1,5 +1,6 @@
 """Server-only runtime configuration. Keys stay in backend/.env and never reach the client."""
 from dataclasses import dataclass, replace
+import json
 import math
 import os
 from pathlib import Path
@@ -7,6 +8,8 @@ import secrets
 from threading import Lock
 from typing import Literal, Mapping
 from urllib.parse import urlparse
+
+from .schemas import clean_instructions
 
 ActionMode = Literal["mock", "live"]
 SpeechLanguage = Literal["auto", "uk", "en"]
@@ -22,6 +25,7 @@ MANAGED_ENV_KEYS = (
     "MODEL_NAME",
     "STT_MODEL",
     "SPEECH_LANGUAGE",
+    "TITLE_INSTRUCTIONS_JSON",
 )
 _NEEDS_QUOTES_CHARS = frozenset({" ", "\t", "#", '"', "'", "\\", "$"})
 
@@ -154,6 +158,7 @@ class Settings:
     stt_api_key: str | None = None
     stt_model: str | None = None
     speech_language: SpeechLanguage = "auto"
+    instructions: str = ""
     openai_base_url: str = DEFAULT_OPENAI_BASE_URL
     model_timeout_seconds: float = DEFAULT_MODEL_TIMEOUT_SECONDS
     stt_timeout_seconds: float = DEFAULT_STT_TIMEOUT_SECONDS
@@ -170,6 +175,7 @@ class Settings:
             "model_name": self.model_name,
             "stt_model": self.stt_model,
             "speech_language": self.speech_language,
+            "instructions": self.instructions,
             "llm_ready": self.action_mode == "live" and has_model_key and bool(self.model_name),
             "stt_ready": self.action_mode == "live" and has_stt_key and bool(self.stt_model),
             "storage": storage_label,
@@ -212,6 +218,15 @@ class Settings:
         ):
             raise ValueError("OPENAI_BASE_URL must use https:// (or localhost for local testing).")
 
+        # JSON keeps even multiline preferences inside one quoted .env value.
+        try:
+            instructions = json.loads(merged.get("TITLE_INSTRUCTIONS_JSON") or '""')
+            if not isinstance(instructions, str):
+                raise ValueError
+            instructions = clean_instructions(instructions)
+        except ValueError:
+            raise ValueError("Invalid TITLE_INSTRUCTIONS_JSON.") from None
+
         ordered_overrides = tuple(k for k in MANAGED_ENV_KEYS if k in active_overrides)
         return cls(
             action_mode=raw_mode,  # type: ignore[arg-type]
@@ -219,6 +234,7 @@ class Settings:
             model_name=_clean_optional(merged.get("MODEL_NAME")),
             stt_api_key=stt_key,
             stt_model=_clean_optional(merged.get("STT_MODEL")),
+            instructions=instructions,
             speech_language=_parse_speech_language(merged.get("SPEECH_LANGUAGE")),
             openai_base_url=base_url,
             model_timeout_seconds=_parse_timeout(
@@ -263,6 +279,7 @@ class RuntimeSettings:
         update_stt_model: bool = False,
         stt_model: str | None = None,
         speech_language: SpeechLanguage | None = None,
+        instructions: str | None = None,
     ) -> dict:
         with self._lock:
             cur = self._current
@@ -289,6 +306,7 @@ class RuntimeSettings:
                 model_name=next_model_name,
                 stt_model=next_stt_model,
                 speech_language=next_lang,
+                instructions=cur.instructions if instructions is None else clean_instructions(instructions),
             )
 
             if self._env_file is not None:
@@ -301,6 +319,8 @@ class RuntimeSettings:
                     updates["MODEL_NAME"] = candidate.model_name
                 if update_stt_model:
                     updates["STT_MODEL"] = candidate.stt_model
+                if instructions is not None:
+                    updates["TITLE_INSTRUCTIONS_JSON"] = json.dumps(candidate.instructions) if candidate.instructions else None
                 if speech_language is not None:
                     updates["SPEECH_LANGUAGE"] = candidate.speech_language
                 if clear_api_key:

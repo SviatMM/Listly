@@ -11,7 +11,7 @@ from .actions import ActionError, Actions
 from .config import ActionMode
 from .providers import CommandProvider
 from .schemas import (
-    CommandRequest, CreateProposal, CreateRequest, CreateTodo, SelectionRequest, TaskSelection,
+    CommandRequest, CreateProposal, CreateRequest, CreateTodo, SelectionRequest, StyledCreateProposal, TaskSelection,
 )
 
 PROPOSAL = TypeAdapter(CreateProposal | TaskSelection)
@@ -377,6 +377,7 @@ def _handle_live_command(
     actions: Actions,
     rows: list[dict],
     provider: CommandProvider | ProposeFn | None,
+    instructions: str,
 ) -> dict:
     clarify = {"kind": "clarify", "candidates": []}
     if len(body.text.splitlines()) > 1 or ";" in body.text:
@@ -432,9 +433,15 @@ def _handle_live_command(
         raise ActionError(503, "unavailable", "Live AI command provider is not configured on the server.")
 
     # Never send the database, versions, descriptions, deadlines, other lists, or Trash.
-    minimal_candidates = _bounded_provider_candidates(cleaned_text, rows, explicit_id=explicit_id)
+    style_title = leading == "create_todo" and bool(instructions)
     try:
-        raw = _invoke_provider(provider, cleaned_text, minimal_candidates)
+        if style_title:
+            if explicit_id is not None or SCHEDULE.search(cleaned_text):
+                return clarify
+            raw = provider.propose(cleaned_text, [], instructions=instructions)
+        else:
+            minimal_candidates = _bounded_provider_candidates(cleaned_text, rows, explicit_id=explicit_id)
+            raw = _invoke_provider(provider, cleaned_text, minimal_candidates)
     except ActionError:
         raise
     except TimeoutError:
@@ -451,7 +458,10 @@ def _handle_live_command(
         return clarify
 
     try:
-        proposal = PROPOSAL.validate_python(raw, strict=True)
+        if style_title:
+            proposal = StyledCreateProposal.model_validate(raw, strict=True)
+        else:
+            proposal = PROPOSAL.validate_python(raw, strict=True)
     except ValidationError:
         raise ActionError(502, "invalid_provider_response", "Invalid command proposal.") from None
 
@@ -464,6 +474,9 @@ def _handle_live_command(
         title_tokens = _word_tokens(proposal.title)
         if not title_tokens or not _contains_subsequence(payload_tokens, title_tokens):
             return clarify
+        if isinstance(proposal, StyledCreateProposal):
+            # A translation cannot be verified by substring. Only the manual form can commit it.
+            return {"kind": "draft", "list_id": body.list_id, "title": proposal.styled_title}
         return actions.execute(CreateRequest(
             list_id=body.list_id,
             proposal=CreateTodo(action="create_todo", title=proposal.title),
@@ -540,10 +553,11 @@ def handle_command(
     actions: Actions,
     provider: CommandProvider | ProposeFn | None = None,
     mode: ActionMode = "mock",
+    instructions: str = "",
 ) -> dict:
     rows = store.command_candidates(actions.path, body.list_id)
     if rows is None:
         raise ActionError(404, "not_found", "The selected list does not exist.")
     if mode == "live":
-        return _handle_live_command(body, actions, rows, provider)
+        return _handle_live_command(body, actions, rows, provider, instructions)
     return _handle_mock_command(body, actions, rows, provider)

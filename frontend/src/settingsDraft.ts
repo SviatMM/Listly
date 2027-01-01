@@ -15,6 +15,15 @@ export function modelChoice(voice: boolean, saved: string | null) {
   return { options, initial, legacy }
 }
 
+export const MAX_INSTRUCTIONS = 500
+export function instructionsError(text: string): string | null {
+  if (Array.from(text).length > MAX_INSTRUCTIONS) return 'Use up to 500 characters for instructions.'
+  if (/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\x85\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff\ud800-\udfff]/u.test(text)) {
+    return 'Remove hidden control characters from instructions.'
+  }
+  return null
+}
+
 const PRINTABLE_ASCII_PATTERN = /^[\x21-\x7e]{1,256}$/
 
 export type SettingsDraft = {
@@ -40,9 +49,12 @@ export function validateSettingsDraft(draft: SettingsDraft): string | null {
 }
 
 export function buildSettingsPatch(draft: { voice: true; model: string; language: SpeechLanguage } |
-  { voice: false; model: string; apiKey: string }): SettingsUpdate {
+  { voice: false; model: string; apiKey: string; instructions?: string }): SettingsUpdate {
   const id = draft.model.trim() || null
   if (draft.voice) return { stt_model: id, speech_language: draft.language }
   const key = draft.apiKey.trim()
-  return key ? { model_name: id, api_key: key } : { model_name: id }
+  const patch: SettingsUpdate = { model_name: id }
+  if (key) patch.api_key = key
+  if (draft.instructions !== undefined) patch.instructions = draft.instructions.trim()
+  return patch
 }

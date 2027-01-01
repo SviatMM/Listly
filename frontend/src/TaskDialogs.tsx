@@ -17,6 +17,7 @@ export function CreateTaskDialog({
   titleRef,
   lists,
   draft,
+  reviewTitle,
   todayIso,
   use24,
   saving,
@@ -30,6 +31,7 @@ export function CreateTaskDialog({
   titleRef: RefObject<HTMLInputElement | null>
   lists: TaskList[]
   draft: TaskDraft
+  reviewTitle: boolean
   todayIso: string
   use24: boolean
   saving: boolean
@@ -53,7 +55,7 @@ export function CreateTaskDialog({
     >
       <form onSubmit={onSubmit} noValidate>
         <div className="dialog-header">
-          <h2 id="create-task-heading">New task</h2>
+          <h2 id="create-task-heading">{reviewTitle ? 'Review task title' : 'New task'}</h2>
           <button
             type="button"
             className="dialog-close"

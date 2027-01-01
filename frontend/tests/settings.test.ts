@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { afterEach, it } from 'node:test'
 import { readSettings, updateSettings, type ServerSettings } from '../src/api.ts'
-import { buildSettingsPatch, modelChoice, validateSettingsDraft } from '../src/settingsDraft.ts'
+import { buildSettingsPatch, instructionsError, modelChoice, validateSettingsDraft } from '../src/settingsDraft.ts'
 
 const originalFetch = globalThis.fetch
 afterEach(() => { globalThis.fetch = originalFetch })
@@ -141,4 +141,20 @@ it('enforces body-stall timeout and surfaces server errors without auto-retrying
   })
   assert.equal(aborted, true)
   assert.equal(stallRequests, 1)
+})
+
+it('limits title preferences and includes them only when explicitly saved in AI', async () => {
+  assert.equal(instructionsError('я'.repeat(500)), null)
+  assert.ok(instructionsError('я'.repeat(501)))
+  assert.ok(instructionsError('secret\u202e'))
+  const patch = buildSettingsPatch({ voice: false, apiKey: '', model: 'gpt-6-luna', instructions: ' Use English. ' })
+  assert.deepEqual(patch, { model_name: 'gpt-6-luna', instructions: 'Use English.' })
+  globalThis.fetch = async () => Response.json({ ...validSettings, ...patch })
+  assert.equal((await updateSettings(patch)).instructions, 'Use English.')
+  globalThis.fetch = async () => Response.json({ ...validSettings, instructions: 'changed' })
+  await assert.rejects(updateSettings(patch), TypeError)
+  for (const instructions of [null, 42, {}, 'a'.repeat(501)]) {
+    globalThis.fetch = async () => Response.json({ ...validSettings, instructions })
+    await assert.rejects(readSettings(), TypeError)
+  }
 })

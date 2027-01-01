@@ -10,6 +10,7 @@ MAX_COMMAND_LENGTH = 500
 MAX_TOKEN_LENGTH = 128
 MAX_API_KEY_LENGTH = 256
 MAX_MODEL_NAME_LENGTH = 128
+MAX_INSTRUCTIONS = 500
 
 _MODEL_NAME_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$")
 
@@ -38,6 +39,17 @@ class CreateProposal(BaseModel):
         if not cleaned:
             raise ValueError("Enter a task title.")
         return cleaned
+
+
+class StyledCreateProposal(CreateProposal):
+    styled_title: str = Field(max_length=MAX_TITLE_LENGTH)
+
+    @field_validator("styled_title")
+    @classmethod
+    def validate_styled_title(cls, value: str) -> str:
+        if len(value.splitlines()) != 1:
+            raise ValueError("Expected a single title.")
+        return cls.validate_title(value)
 
 
 class CreateTodo(CreateProposal):
@@ -117,6 +129,13 @@ class CommandRequest(BaseModel):
         return cleaned
 
 
+def clean_instructions(value: str) -> str:
+    if (len(value) > MAX_INSTRUCTIONS or _has_surrogate(value) or _FORBIDDEN_DESC_CHARS.search(value)
+            or any(ch in value for ch in ("\x85", "\u2028", "\u2029"))):
+        raise ValueError("Invalid task title instructions.")
+    return value.replace("\r\n", "\n").replace("\r", "\n").strip()
+
+
 class SettingsUpdateRequest(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid")
 
@@ -126,6 +145,13 @@ class SettingsUpdateRequest(BaseModel):
     model_name: str | None = Field(None, max_length=MAX_MODEL_NAME_LENGTH)
     stt_model: str | None = Field(None, max_length=MAX_MODEL_NAME_LENGTH)
     speech_language: Literal["auto", "uk", "en"] | None = None
+
+    instructions: str = Field(default="", max_length=MAX_INSTRUCTIONS)
+
+    @field_validator("instructions")
+    @classmethod
+    def validate_instructions(cls, value: str) -> str:
+        return clean_instructions(value)
 
     @field_validator("api_key")
     @classmethod

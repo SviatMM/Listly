@@ -48,7 +48,18 @@
 .settings p { color: var(--ink-2); font-size: 14px; overflow-wrap: anywhere; }
 .settings > p:not(:empty), .settings [role="alert"] { margin-top: 14px; }
 .settings [role="alert"] { color: var(--danger-ink); }
-.instructions { min-height: 138px; margin-top: 16px; padding-block: 16px; }
+.instructions {
+  display: block;
+  width: 100%;
+  min-height: 138px;
+  margin-top: 16px;
+  padding: 16px 21px;
+  background: var(--panel);
+  border-radius: 17px;
+  resize: vertical;
+}
+.instructions::placeholder { color: var(--ink-3); }
+.settings #instructions-count { font-size: 12px; text-align: right; margin-top: 4px; }
 .settings-actions { justify-content: end; margin-top: 18px; }
 .settings .secondary-button { color: var(--ink); }
 .setting-value .secondary-button { min-width: 68px; height: 30px; font-size: 13px; }

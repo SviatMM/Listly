@@ -34,6 +34,7 @@ def test_settings_lifecycle_persistence_0600_no_key_echo_and_runtime_reload(tmp_
             "stt_ready": False,
             "storage": "backend/.env",
             "env_overrides": [],
+            "instructions": "",
         }
         assert client.get("/api/tasks").json()["mode"] == "mock"
 
@@ -61,6 +62,7 @@ def test_settings_lifecycle_persistence_0600_no_key_echo_and_runtime_reload(tmp_
             "stt_ready": True,
             "storage": "backend/.env",
             "env_overrides": [],
+            "instructions": "",
         }
         assert dummy_key not in r_put.text
 

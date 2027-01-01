@@ -122,7 +122,7 @@ def create_app(
             return error(
                 422,
                 "invalid_request",
-                "Check the mode, model IDs, speech language, and API key format.",
+                "Check the models, language, key format and instructions (up to 500 characters).",
                 headers=NO_STORE_HEADERS,
             )
         return error(422, "invalid_request", "Check the task fields, list and version.")
@@ -163,6 +163,7 @@ def create_app(
                 model_name=body.model_name,
                 update_stt_model="stt_model" in fields,
                 stt_model=body.stt_model,
+                instructions=body.instructions if "instructions" in fields else None,
                 speech_language=body.speech_language if "speech_language" in fields else None,
             )
         except OSError:
@@ -180,6 +181,7 @@ def create_app(
             actions,
             resolve_command_provider(cfg),
             mode=cfg.action_mode,
+            instructions=cfg.instructions,
         )
 
     @app.post("/api/transcribe")

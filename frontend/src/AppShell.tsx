@@ -114,6 +114,7 @@ export function AppShell() {
   const [view, setView] = useState<NavView>('all')
   const [todayCompletedOpen, setTodayCompletedOpen] = useState(true)
   const [pendingDelete, setPendingDelete] = useState<DeletePreview>()
+  const [reviewTitle, setReviewTitle] = useState(false)
   const [hasUnconfirmedDraft, setHasUnconfirmedDraft] = useState(false)
   const [draft, setDraft] = useState<TaskDraft>(() => makeEmptyDraft(1, ''))
   const [settings, setSettings] = useState<ServerSettings>()
@@ -509,6 +510,13 @@ export function AppShell() {
     }
   }
 
+  useEffect(() => {
+    if (!reviewTitle || !formDialog.current || formDialog.current.open) return
+    formDialog.current.returnValue = ''
+    formDialog.current.showModal()
+    titleRef.current?.focus()
+  }, [reviewTitle])
+
   function openForm() {
     if (voiceState !== 'idle') cancelVoice(true)
     clearNotice()
@@ -532,13 +540,14 @@ export function AppShell() {
   }
 
   const handleFormNativeClose: ReactEventHandler<HTMLDialogElement> = event => {
+    setReviewTitle(false)
     if (event.currentTarget.returnValue !== 'unconfirmed') {
       resetDraft(data?.lists ?? [])
     }
     if (saving || loading) {
-      pendingFocus.current = 'form'
+      pendingFocus.current = reviewTitle ? 'command' : 'form'
     } else {
-      restoreFocus(addTaskButton.current, headingRef.current)
+      restoreFocus(reviewTitle ? commandInput.current : addTaskButton.current, headingRef.current)
     }
   }
 
@@ -586,7 +595,8 @@ export function AppShell() {
       } else {
         setHasUnconfirmedDraft(false)
       }
-      pendingFocus.current = 'form'
+      if (reviewTitle) setCommand('')
+      pendingFocus.current = reviewTitle ? 'command' : 'form'
       formDialog.current?.close(verified ? '' : 'unconfirmed')
       if (verified) {
         const createdTask: Todo = {
@@ -605,7 +615,9 @@ export function AppShell() {
         }
         setRecent(result.id)
         setNotice('Task created.')
-        setNoticeAction(null)
+        setNoticeAction(page === 'Tasks' ? null : {
+          label: 'View in Tasks', targetView: `list:${result.list_id}`, highlightId: result.id,
+        })
       }
     } catch (err) {
       if (err instanceof TypeError || err instanceof SyntaxError) {
@@ -886,6 +898,16 @@ export function AppShell() {
       const result = choice && choices?.action
         ? await applyTaskAction(listId, choice.version, choices.action, choice.id)
         : await sendCommand(listId, command.trim())
+      if (result.kind === 'draft') {
+        if (hasUnconfirmedDraft) {
+          setError('Review the previous draft in Add task before creating a new task.')
+          return
+        }
+        setFormError('')
+        setDraft({ ...makeEmptyDraft(listId, ''), title: result.title })
+        setReviewTitle(true)
+        return
+      }
       if (result.kind === 'clarify') {
         setChoices(result)
         setNotice(result.candidates.length
@@ -1261,6 +1283,7 @@ export function AppShell() {
         titleRef={titleRef}
         lists={lists}
         draft={draft}
+        reviewTitle={reviewTitle}
         todayIso={todayIso}
         use24={preferences.use24}
         saving={saving}
