@@ -564,10 +564,10 @@ def validate_task_draft(
         raise ActionError(502, "invalid_provider_response", "Invalid command proposal.")
 
     if raw.get("kind") == "clarify":
-        allowed_clarify = {"kind", "title", "due_date", "due_time", "question", "action", "id"}
+        allowed_clarify = {"kind", "title", "due_date", "due_time", "question"}
         if not set(raw) <= allowed_clarify:
             raise ActionError(502, "invalid_provider_response", "Invalid command proposal.")
-        if any(raw.get(k) is not None for k in ("title", "due_date", "due_time", "id")):
+        if any(raw.get(k) is not None for k in ("title", "due_date", "due_time")):
             raise ActionError(502, "invalid_provider_response", "Invalid command proposal.")
         question = _clean_clarify_question(raw.get("question"))
         if question is not None:

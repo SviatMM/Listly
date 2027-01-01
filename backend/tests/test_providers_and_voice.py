@@ -1449,3 +1449,23 @@ def test_audit_p2_overflow_date_clarify_context_and_channel2_schema_guards(tmp_p
         ch2_schema = calls[-1]["text"]["format"]["schema"]
         assert "create_todo" not in ch2_schema["properties"]["action"]["enum"]
         assert client.get("/api/tasks").json() == before
+
+
+def test_draft_clarify_rejects_action_and_id_keys_with_502(tmp_path):
+    """Ensure draft clarify responses fail closed on unexpected action/id keys."""
+    for bad in (
+        {"kind": "clarify", "action": "delete_todo"},
+        {"kind": "clarify", "action": None},
+        {"kind": "clarify", "id": 1},
+        {"kind": "clarify", "id": None},
+    ):
+        with TestClient(
+            create_app(
+                tmp_path / f"clarify_{len(bad)}_{next(iter(reversed(bad)))}.db",
+                settings=Settings(action_mode="live"),
+                propose_fn=lambda _text, _candidates, reply=bad: reply,
+            )
+        ) as client:
+            res = client.post("/api/commands", json={"list_id": 1, "text": "Buy milk", "local_date": "2026-12-31"})
+            assert res.status_code == 502, bad
+            assert res.json()["code"] == "invalid_provider_response"

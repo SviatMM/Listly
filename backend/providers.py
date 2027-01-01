@@ -201,7 +201,7 @@ def _decode_draft_proposal(raw_text: str) -> dict[str, Any]:
     """Decode strict Responses JSON for a review-only creation draft."""
     try:
         parsed = json.loads(raw_text)
-    except json.JSONDecodeError as exc:
+    except (json.JSONDecodeError, RecursionError) as exc:
         raise ProviderResponseError("Invalid command proposal.") from exc
     if not isinstance(parsed, dict) or set(parsed) != set(DRAFT_JSON_SCHEMA["required"]):
         raise ProviderResponseError("Invalid command proposal.")
@@ -350,7 +350,7 @@ class OpenAICommandProvider:
         *,
         local_date: str | None = None,
         clarify_context: dict[str, str] | None = None,
-    ) -> str | None:
+    ) -> dict[str, Any]:
         if self.base_url != DEFAULT_OPENAI_BASE_URL or not self.api_key or self.model not in {
             "gpt-6-luna", "gpt-6.1-terra", "gpt-6.2-sol", "gpt-6.3-astra",
         }:
@@ -362,7 +362,7 @@ class OpenAICommandProvider:
         if clarify_context is not None:
             payload["clarify_context"] = clarify_context
         user_text = json.dumps(payload, ensure_ascii=False)
-        return self._respond({
+        raw_text = self._respond({
             "model": self.model, "store": False, "max_output_tokens": 1024,
             "input": [
                 {"role": "system", "content": FILE_DRAFT_SYSTEM_PROMPT},
@@ -373,6 +373,9 @@ class OpenAICommandProvider:
                 "schema": DRAFT_JSON_SCHEMA,
             }},
         })
+        if raw_text is None:
+            return {"kind": "clarify"}
+        return _decode_draft_proposal(raw_text)
 
     def _respond(self, request_body: dict) -> str | None:
         timeout = httpx2.Timeout(self.timeout_seconds, connect=min(3.0, self.timeout_seconds))

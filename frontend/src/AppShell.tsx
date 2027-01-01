@@ -146,7 +146,10 @@ export function AppShell() {
   const refreshGuard = useRef(createLatestRequestGuard())
   const settingsGuard = useRef(createLatestRequestGuard())
   const voiceGuard = useRef(createLatestRequestGuard())
+  const voiceStateRef = useRef<VoiceState>('idle')
   const voiceActiveRef = useRef(false)
+  const commandRef = useRef(command)
+  commandRef.current = command
   const commandInFlightRef = useRef(false)
   const mediaStreamRef = useRef<MediaStream | null>(null)
   const mediaRecorderRef = useRef<MediaRecorder | null>(null)
@@ -264,15 +267,20 @@ export function AppShell() {
     document.title = getMessages(preferences.language).appTitle
   }, [preferences.theme, preferences.preset, preferences.language])
 
+  function setVoicePhase(next: VoiceState) {
+    voiceStateRef.current = next
+    setVoiceState(next)
+  }
+
   function cancelVoice(silent = false) {
-    const previousState = voiceState
+    const previousState = voiceStateRef.current
     voiceActiveRef.current = false
     voiceGuard.current.start()
     voiceListIdRef.current = null
     voiceAbortRef.current?.abort()
     voiceAbortRef.current = null
     stopVoiceHardware()
-    setVoiceState('idle')
+    setVoicePhase('idle')
     setRecordingSeconds(0)
     if (!silent && previousState !== 'idle') {
       focusCommandLater()
@@ -312,7 +320,7 @@ export function AppShell() {
           }
           setHasUnconfirmedDraft(false)
           setFormError('')
-          setDraft(makeEmptyDraft(findInboxList(snapshot.lists)?.id ?? snapshot.lists[0]?.id ?? 1, ''))
+          setDraft(makeEmptyDraft(getDefaultListId(snapshot.lists), ''))
         }
         if (expected) {
           const task = snapshot.todos.find(item => item.id === expected.id)
@@ -478,6 +486,7 @@ export function AppShell() {
     if (voiceState !== 'idle') cancelVoice(true)
     voiceListIdRef.current = null
     clearNotice()
+    setSettingsError('')
     setSettingsNotice('')
     if (next !== 'Tasks' && next !== 'Calendar' && !settingsOpen) {
       setPreviousPage(page)
@@ -503,21 +512,26 @@ export function AppShell() {
   async function saveServerSettings(patch: SettingsUpdate): Promise<boolean> {
     if (settingsSaving) return false
     const trigger = document.activeElement
+    const requestId = settingsGuard.current.start()
     setFeedback(undefined)
     setPendingClarify(null)
+    setSettingsLoading(false)
     setSettingsSaving(true)
     setSettingsError('')
     setSettingsNotice('')
     try {
       const updated = await updateSettings(patch)
+      if (!settingsGuard.current.isLatest(requestId)) return false
       setSettings(updated)
       setData(current => current && { ...current, mode: updated.action_mode })
       const synced = await refresh()
+      if (!settingsGuard.current.isLatest(requestId)) return false
       const baseMessage = patch.clear_api_key ? m.settings.keyRemoved : m.settings.savedOnServer
       const message = synced ? baseMessage : m.settings.savedReloadHint(baseMessage)
       setSettingsNotice(message)
       return true
     } catch (err) {
+      if (!settingsGuard.current.isLatest(requestId)) return false
       setSettingsError(localizeClientError(err, m.settings.couldNotSave, lang))
       return false
     } finally {
@@ -640,7 +654,7 @@ export function AppShell() {
         if (reviewTitle && page === 'Tasks') setCompletion(m.status.taskCreated)
         else if (settingsOpen || reviewTitle) hint(m.status.taskCreated)
         else setNotice(m.status.taskCreated)
-        setNoticeAction(reviewTitle || page === 'Tasks' ? null : {
+        setNoticeAction(reviewTitle || settingsOpen || page === 'Tasks' ? null : {
           label: m.status.viewInTasks, targetView: `list:${result.list_id}`, highlightId: result.id,
         })
       }
@@ -709,7 +723,7 @@ export function AppShell() {
     const requestId = voiceGuard.current.start()
     const capturedListId = commandList.id
     voiceListIdRef.current = capturedListId
-    setVoiceState('requesting')
+    setVoicePhase('requesting')
     setRecordingSeconds(0)
 
     let stream: MediaStream
@@ -719,7 +733,7 @@ export function AppShell() {
       if (!voiceGuard.current.isLatest(requestId)) return
       voiceActiveRef.current = false
       voiceListIdRef.current = null
-      setVoiceState('idle')
+      setVoicePhase('idle')
       islandError(describeMicError(err, lang))
       focusCommandLater()
       return
@@ -747,7 +761,7 @@ export function AppShell() {
       mediaStreamRef.current = null
       voiceActiveRef.current = false
       voiceListIdRef.current = null
-      setVoiceState('idle')
+      setVoicePhase('idle')
       islandError(describeMicError(err, lang))
       focusCommandLater()
       return
@@ -767,7 +781,7 @@ export function AppShell() {
       stopVoiceHardware()
       voiceActiveRef.current = false
       voiceListIdRef.current = null
-      setVoiceState('idle')
+      setVoicePhase('idle')
       setRecordingSeconds(0)
       islandError(m.status.recordingFailed)
       focusCommandLater()
@@ -786,7 +800,7 @@ export function AppShell() {
       if (audioBlob.size === 0) {
         voiceActiveRef.current = false
         voiceListIdRef.current = null
-        setVoiceState('idle')
+        setVoicePhase('idle')
         islandError(m.status.noSpeech)
         focusCommandLater()
         return
@@ -794,7 +808,7 @@ export function AppShell() {
       if (audioBlob.size > MAX_AUDIO_BYTES) {
         voiceActiveRef.current = false
         voiceListIdRef.current = null
-        setVoiceState('idle')
+        setVoicePhase('idle')
         islandError(m.status.audioTooLarge)
         focusCommandLater()
         return
@@ -802,7 +816,7 @@ export function AppShell() {
 
       const abortController = new AbortController()
       voiceAbortRef.current = abortController
-      setVoiceState('transcribing')
+      setVoicePhase('transcribing')
 
       const speechLang = settings?.speech_language && settings.speech_language !== 'auto'
         ? settings.speech_language
@@ -816,7 +830,7 @@ export function AppShell() {
           })
           if (!voiceGuard.current.isLatest(requestId)) return
           if (!transcript.trim()) throw new Error(m.status.noSpeech)
-          const combined = appendTranscript(command, transcript)
+          const combined = appendTranscript(commandRef.current, transcript)
           if (combined === null) throw new Error(m.status.transcriptTooLong)
           setCommand(combined)
           setCompletion(m.status.transcriptReady)
@@ -836,7 +850,7 @@ export function AppShell() {
           }
           if (voiceGuard.current.isLatest(requestId)) {
             voiceActiveRef.current = false
-            setVoiceState('idle')
+            setVoicePhase('idle')
             focusCommandLater()
           }
         }
@@ -849,7 +863,7 @@ export function AppShell() {
       stopVoiceHardware()
       voiceActiveRef.current = false
       voiceListIdRef.current = null
-      setVoiceState('idle')
+      setVoicePhase('idle')
       islandError(describeMicError(err, lang))
       focusCommandLater()
       return
@@ -861,7 +875,7 @@ export function AppShell() {
         stopVoiceHardware()
         voiceActiveRef.current = false
         voiceListIdRef.current = null
-        setVoiceState('idle')
+        setVoicePhase('idle')
         setRecordingSeconds(0)
         islandError(m.status.micDisconnected)
         focusCommandLater()
@@ -873,7 +887,7 @@ export function AppShell() {
       track.onended = handleUnexpectedEnd
     }
 
-    setVoiceState('recording')
+    setVoicePhase('recording')
     setRecordingSeconds(0)
     const startedAt = Date.now()
     voiceTimerRef.current = window.setInterval(() => {

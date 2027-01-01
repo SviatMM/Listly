@@ -258,3 +258,53 @@ def test_audit_attachment_multi_task_and_unsafe_clarify_context_blocked(live):
         })
         assert res.status_code == 200 and res.json() == {"kind": "clarify", "candidates": []}
     assert calls == []
+
+
+def test_docx_spoofed_header_zip_bomb_rejected_bounded(live):
+    """Reject a DOCX whose ZIP header lies about uncompressed size without full expansion."""
+    import struct
+    from zipfile import ZIP_DEFLATED
+
+    client, calls, _ = live
+    # Create a real compressed DOCX whose XML expands past 12 MiB (~13 MiB of spaces compresses to ~13 KiB).
+    big_xml = b'<w:document xmlns:w="test"><w:t>' + (b" " * (13 * 1024 * 1024)) + b"hi</w:t></w:document>"
+    stream = BytesIO()
+    with ZipFile(stream, "w", compression=ZIP_DEFLATED) as doc:
+        doc.writestr(
+            "[Content_Types].xml",
+            b'<Types><Override ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>',
+        )
+        doc.writestr("word/document.xml", big_xml)
+    raw = bytearray(stream.getvalue())
+    # Spoof both local header and central directory uncompressed size fields from len(big_xml) to 100 bytes.
+    actual_size = struct.pack("<I", len(big_xml))
+    spoofed_size = struct.pack("<I", 100)
+    assert raw.count(actual_size) >= 2
+    raw = bytearray(bytes(raw).replace(actual_size, spoofed_size))
+
+    # Confirm Python's ZipFile reports the tiny spoofed header size, proving header-only checks would miss it.
+    with ZipFile(BytesIO(raw)) as check_doc:
+        assert sum(info.file_size for info in check_doc.infolist()) < 1024
+
+    res = client.post(URL, json=message(file("bomb.docx", DOCX, bytes(raw))))
+    assert res.status_code == 422
+    assert calls == []
+
+
+def test_file_suggestion_refusal_returns_clarify(tmp_path):
+    """Unified suggest_from_files returns clarify cleanly when OpenAI emits a refusal block."""
+    def handler(_req):
+        return httpx2.Response(
+            200,
+            json={
+                "status": "completed",
+                "output": [{"type": "message", "content": [{"type": "refusal", "refusal": "Cannot comply"}]}],
+            },
+        )
+
+    provider = OpenAICommandProvider("dummy", "gpt-6-luna", transport=httpx2.MockTransport(handler))
+    cfg = Settings(action_mode="live")
+    with TestClient(create_app(tmp_path / "refusal.db", settings=cfg, propose_fn=provider)) as client:
+        res = client.post(URL, json=message(file("note.md")))
+        assert res.status_code == 200
+        assert res.json() == {"kind": "clarify", "candidates": []}

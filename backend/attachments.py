@@ -30,6 +30,7 @@ from .schemas import ClarifyContext, MAX_COMMAND_LENGTH, _FORBIDDEN_CMD_CHARS, _
 MAX_FILE = 5 * 1024 * 1024
 MAX_BODY = 3 * ((MAX_FILE + 2) // 3 * 4) + 32 * 1024  # base64 plus JSON metadata
 MAX_TEXT = 24_000
+MAX_DOCX_UNPACKED = 12 * 1024 * 1024
 DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 MIME = {
     "jpg": "image/jpeg", "jpeg": "image/jpeg", "png": "image/png", "webp": "image/webp",
@@ -113,12 +114,13 @@ def docx_length(data: bytes) -> int:
         raise invalid()
     with ZipFile(BytesIO(data)) as doc:
         entries = doc.infolist()
-        if len(entries) > 256 or sum(x.file_size for x in entries) > 12 * 1024 * 1024:
+        if len(entries) > 256 or sum(x.file_size for x in entries) > MAX_DOCX_UNPACKED:
             raise invalid("Document too large when unpacked.")
         names = set(doc.namelist())
         if len(names) != len(entries) or not {"[Content_Types].xml", "word/document.xml"} <= names:
             raise invalid()
         total = 0
+        unpacked = 0
         for item in entries:
             name = item.filename
             if (item.flag_bits & 1 or item.compress_type not in (ZIP_STORED, ZIP_DEFLATED)
@@ -127,7 +129,12 @@ def docx_length(data: bytes) -> int:
                 raise invalid()
             if not name.endswith((".xml", ".rels")):
                 continue
-            xml = doc.read(item)
+            remaining = MAX_DOCX_UNPACKED - unpacked
+            with doc.open(item) as member:
+                xml = member.read(remaining + 1)
+            if len(xml) > remaining:
+                raise invalid("Document too large when unpacked.")
+            unpacked += len(xml)
             check_sensitive(xml)
             if re.search(rb'<!DOCTYPE|<!ENTITY|TargetMode\s*=\s*["\x27]External|macroEnabled', xml, re.I):
                 raise invalid()
@@ -252,25 +259,22 @@ def suggest_task(raw: bytearray, path: Path, provider: OpenAICommandProvider, pr
     if clarify_ctx is not None:
         sensitive_blob += "\n" + clarify_ctx["previous_command"] + "\n" + clarify_ctx["question"]
     check_sensitive(sensitive_blob.encode())
-    reply = provider.suggest_from_files(
-        cleaned, verified_parts(body.files), preferences,
-        local_date=body.local_date, clarify_context=clarify_ctx,
-    )
-    if reply is None:
-        return clarify
+    parts = verified_parts(body.files)
     try:
-        result = json.loads(reply)
-    except (ValueError, RecursionError):
-        raise ProviderResponseError("Invalid file suggestion. No task was created.") from None
-    if not isinstance(result, dict) or result.keys() != {"kind", "title", "due_date", "due_time", "question"}:
-        raise ProviderResponseError("Invalid file suggestion. No task was created.")
-    try:
+        result = provider.suggest_from_files(
+            cleaned, parts, preferences,
+            local_date=body.local_date, clarify_context=clarify_ctx,
+        )
         draft = validate_task_draft(
             result, body.list_id, body.local_date, cleaned,
             allow_external_date=True, reject_action_title=True,
         )
-    except ActionError as exc:
+    except ProviderResponseError as exc:
         raise ProviderResponseError("Invalid file suggestion. No task was created.") from exc
+    except ActionError as exc:
+        if exc.code == "invalid_provider_response":
+            raise ProviderResponseError("Invalid file suggestion. No task was created.") from exc
+        raise
     if draft["kind"] == "draft" and SENSITIVE.search(draft["title"].encode()):
         raise ProviderResponseError("Invalid file suggestion. No task was created.")
     if draft["kind"] == "clarify" and "question" in draft and SENSITIVE.search(draft["question"].encode()):

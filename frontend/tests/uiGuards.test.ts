@@ -353,3 +353,33 @@ test('nextPendingClarify enforces strict 1-turn limit and code-point safe trunca
     null,
   )
 })
+
+test('settings save guard token invalidates an older in-flight settings GET', async () => {
+  const settingsGuard = createLatestRequestGuard()
+  const staleGet = deferred<{ mode: string }>()
+  let current = { mode: 'mock' }
+  let loading = false
+  let error = ''
+
+  const getPromise = runLatestRefresh({
+    guard: settingsGuard,
+    load: () => staleGet.promise,
+    onData: next => { current = next; return true },
+    onError: () => { error = 'load failed' },
+    onLoadingChange: next => { loading = next },
+  })
+  assert.equal(loading, true)
+
+  // Starting a PATCH invalidates the in-flight GET token.
+  const saveId = settingsGuard.start()
+  loading = false
+  current = { mode: 'live' }
+  assert.equal(settingsGuard.isLatest(saveId), true)
+
+  // Late stale GET resolves with old mode — must be ignored cleanly.
+  staleGet.resolve({ mode: 'mock' })
+  assert.equal(await getPromise, false)
+  assert.equal(current.mode, 'live')
+  assert.equal(loading, false)
+  assert.equal(error, '')
+})

@@ -319,7 +319,7 @@ export function Settings({ tab, settings, busy, loading, lists, defaultList, pre
           <p>{t.savedConfigNote}</p>
         </div>
       )}
-      {!!settings?.env_overrides.length && <p>{t.envOverrides(settings.env_overrides)}</p>}
+      {tab !== 'Appearance' && !!settings?.env_overrides.length && <p>{t.envOverrides(settings.env_overrides)}</p>}
       {error && <p role="alert">{error} <button type="button" className="secondary-button" disabled={busy} onClick={onRetry}>{t.reloadSettings}</button></p>}
       <p role="status">{notice}</p>
     </div>
