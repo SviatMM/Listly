@@ -218,7 +218,7 @@ export function DeleteConfirmDialog({
           disabled={saving}
           onClick={() => onResolve(true)}
         >
-          {saving ? t.working : isComplete ? t.completeAction : t.moveToTrash}
+          {isComplete ? t.completeAction : t.moveToTrash}
         </button>
       </div>
     </dialog>

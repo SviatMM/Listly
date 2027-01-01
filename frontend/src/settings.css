@@ -39,7 +39,7 @@
   appearance: none;
   line-height: 34px;
   text-align-last: right;
-  padding-right: 25px;
+  padding-right: 28px;
   text-overflow: ellipsis;
 }
 .settings .model-select select::picker-icon { display: none; }

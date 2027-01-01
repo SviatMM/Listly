@@ -53,12 +53,6 @@ import {
   type PendingClarify,
 } from './uiGuards'
 
-type NoticeAction = {
-  label: string
-  targetView: NavView
-  highlightId: number
-}
-
 function findInboxList(lists: TaskList[]): TaskList | undefined {
   return (
     lists.find(list => list.id === 1 && list.name.trim().toLowerCase() === 'inbox') ??
@@ -88,8 +82,6 @@ export function AppShell() {
   const commandInput = useRef<HTMLInputElement>(null)
   const [files, setFiles] = useState<File[]>([])
   const [feedback, setFeedback] = useState<{ text: string; error: boolean }>()
-  const [notice, setNotice] = useState('')
-  const [noticeAction, setNoticeAction] = useState<NoticeAction | null>(null)
   const [error, setError] = useState('')
   const [formError, setFormError] = useState('')
   const [recent, setRecent] = useState<number>()
@@ -124,7 +116,6 @@ export function AppShell() {
   const deleteTrigger = useRef<HTMLButtonElement | null>(null)
   const completeTrigger = useRef<HTMLInputElement | null>(null)
   const addTaskButton = useRef<HTMLButtonElement>(null)
-  const statusActionRef = useRef<HTMLButtonElement>(null)
   const headingRef = useRef<HTMLHeadingElement>(null)
   const workspace = useRef<HTMLElement>(null)
   const pendingFocus = useRef<'delete' | 'form' | 'complete' | 'command' | null>(null)
@@ -162,9 +153,7 @@ export function AppShell() {
 
   function clearNotice() {
     setFeedback(undefined)
-    setNotice('')
     setCompletion('')
-    setNoticeAction(null)
     setChoices(undefined)
     setPendingClarify(null)
   }
@@ -215,7 +204,6 @@ export function AppShell() {
     onTranscript: (combined, readyMessage) => {
       setCommand(combined)
       setCompletion(readyMessage)
-      setNoticeAction(null)
     },
     onFocusCommand: focusCommandLater,
   })
@@ -380,7 +368,7 @@ export function AppShell() {
           : target === 'command' ? commandInput.current : addTaskButton.current
     deleteTrigger.current = null
     completeTrigger.current = null
-    restoreFocus(trigger, statusActionRef.current ?? headingRef.current)
+    restoreFocus(trigger, headingRef.current)
   }, [pendingDelete, saving, loading, view, voice.voiceState])
 
   function navigate(next: Page) {
@@ -429,8 +417,8 @@ export function AppShell() {
       const synced = await refresh()
       if (!settingsGuard.current.isLatest(requestId)) return false
       const baseMessage = patch.clear_api_key ? m.settings.keyRemoved : m.settings.savedOnServer
-      const message = synced ? baseMessage : m.settings.savedReloadHint(baseMessage)
-      setSettingsNotice(message)
+      setCompletion(baseMessage)
+      setSettingsNotice(synced ? '' : m.settings.savedReloadHint(baseMessage))
       return true
     } catch (err) {
       if (!settingsGuard.current.isLatest(requestId)) return false
@@ -553,20 +541,15 @@ export function AppShell() {
           setView(`list:${result.list_id}`)
         }
         setRecent(result.id)
-        if (reviewTitle) setCompletion(m.status.taskCreated)
-        else setNotice(m.status.taskCreated)
-        setNoticeAction(reviewTitle || settingsOpen || page === 'Tasks' ? null : {
-          label: m.status.viewInTasks, targetView: `list:${result.list_id}`, highlightId: result.id,
-        })
+        setCompletion(m.status.taskCreated)
       }
     } catch (err) {
       if (err instanceof TypeError || err instanceof SyntaxError) {
         setHasUnconfirmedDraft(true)
         pendingFocus.current = 'form'
         formDialog.current?.close('unconfirmed')
-        setNotice(m.dialog.saveUncertain)
-        setNoticeAction(null)
         await refresh()
+        setError(m.dialog.saveUncertain)
       } else {
         setFormError(localizeClientError(err, m.dialog.couldNotSave, lang))
       }
@@ -705,12 +688,6 @@ export function AppShell() {
           setRecent(result.id)
           setCommand('')
           setCompletion(m.status.taskMovedToTrash)
-          setNotice(m.status.taskMovedToTrash)
-          setNoticeAction({
-            label: m.status.viewInTrash,
-            targetView: 'trash',
-            highlightId: result.id,
-          })
         }
       } else if (await showCompletion(result.id, listId, result.kind === 'unchanged')) {
         setRecent(result.id)
@@ -751,15 +728,6 @@ export function AppShell() {
           const message = result.kind === 'unchanged' ? m.status.taskAlreadyActive : m.status.taskReopened
           setRecent(task.id)
           setCompletion(message)
-          if (!viewIncludesTask({ ...task, status: 'open' }, view)) {
-            const targetList = lists.find(item => item.id === task.list_id)
-            setNotice(message)
-            setNoticeAction({
-              label: targetList ? m.status.viewInList(targetList.name) : m.status.viewInTasks,
-              targetView: `list:${task.list_id}`,
-              highlightId: task.id,
-            })
-          }
         }
       } else {
         await showCompletion(task.id, task.list_id, result.kind === 'unchanged')
@@ -788,19 +756,8 @@ export function AppShell() {
       const expectedState = task.status === 'done' ? 'done' : 'open'
       if (await refresh({ id: task.id, listId: task.list_id, state: expectedState })) {
         const message = result.kind === 'unchanged' ? m.status.taskAlreadyRestored : m.status.taskRestored
-        const targetList = lists.find(item => item.id === task.list_id)
         setRecent(task.id)
         setCompletion(message)
-        setNotice(message)
-        setNoticeAction(
-          expectedState === 'done'
-            ? { label: m.status.viewInCompleted, targetView: 'completed', highlightId: task.id }
-            : {
-                label: targetList ? m.status.viewInList(targetList.name) : m.status.viewInTasks,
-                targetView: `list:${task.list_id}`,
-                highlightId: task.id,
-              },
-        )
       }
     } catch (err) {
       await recover(err, m.status.restoreUncertain)
@@ -846,7 +803,7 @@ export function AppShell() {
       confirmDialog.current?.close()
       setPendingDelete(undefined)
       if (!accept) {
-        setNotice(expectedAction === 'complete_todo' ? m.status.completeCancelled : m.status.deleteCancelled)
+        setCompletion(expectedAction === 'complete_todo' ? m.status.completeCancelled : m.status.deleteCancelled)
         return
       }
       if (
@@ -871,12 +828,6 @@ export function AppShell() {
         if (fromCommand) setCommand('')
         setRecent(preview.id)
         setCompletion(m.status.taskMovedToTrash)
-        setNotice(m.status.taskMovedToTrash)
-        setNoticeAction({
-          label: m.status.viewInTrash,
-          targetView: 'trash',
-          highlightId: preview.id,
-        })
       }
     } catch (err) {
       confirmDialog.current?.close()
@@ -975,12 +926,12 @@ export function AppShell() {
                   {choices.candidates.map(candidate => {
                     const task = currentCandidate(candidate)
                     if (!task || !commandList) return <span key={candidate.id}>{m.workspace.taskChangedReload}</span>
-                    return <button type="button" key={candidate.id} className="status-action" disabled={busy}
+                    return <button type="button" key={candidate.id} className="choice-button" disabled={busy}
                       onClick={() => void runCommand(candidate)}>
                       {choices.action === 'delete_todo' ? m.workspace.moveToTrash : m.workspace.complete} · {describeCandidate(task, commandList.name, todayIso, preferences.use24, lang)}
                     </button>
                   })}
-                  <button type="button" className="status-action" onClick={cancelChoices}>{m.workspace.cancel}</button>
+                  <button type="button" className="choice-button" onClick={cancelChoices}>{m.workspace.cancel}</button>
                 </div>
               )}
             </>
@@ -1028,26 +979,6 @@ export function AppShell() {
                 onOpenForm={openForm}
               />
             )}
-
-            <div className="status-bar" role="status" aria-live="polite">
-              <span>{settingsOpen || feedback ? '' : notice}</span>
-              {noticeAction && !settingsOpen && (
-                <button
-                  type="button"
-                  ref={statusActionRef}
-                  className="status-action"
-                  disabled={busy}
-                  onClick={() => {
-                    const action = noticeAction
-                    selectView(action.targetView, action.highlightId)
-                    headingRef.current?.focus()
-                  }}
-                >
-                  {noticeAction.label}
-                  <Icon name="chevronRight" size={13} />
-                </button>
-              )}
-            </div>
 
             {error && (
               <div className="error-banner" role="alert">

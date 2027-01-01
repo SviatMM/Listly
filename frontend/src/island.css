@@ -206,17 +206,25 @@
 .island-note-close:hover { background: var(--bg-hover); color: var(--ink); }
 
 .command-choices { display: flex; flex-wrap: wrap; gap: 6px; padding-block: 6px; }
-.command-choices button {
-  height: auto;
+.command-choices .choice-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   min-height: 32px;
   max-width: 100%;
-  padding-block: 6px;
+  padding: 6px 11px;
   border-radius: 16px;
-  overflow-wrap: anywhere;
+  border: 1px solid var(--line);
   background: var(--bg-surface);
-  border-color: var(--line);
   color: var(--ink);
+  font-size: 12px;
+  font-weight: 550;
+  overflow-wrap: anywhere;
   text-align: left;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+.command-choices .choice-button:hover:not(:disabled) {
+  background: var(--bg-active);
 }
 
 @media (max-width: 1000px) {

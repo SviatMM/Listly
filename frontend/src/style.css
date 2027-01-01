@@ -291,38 +291,7 @@ h1 { width: fit-content; max-width: 100%; border-radius: 6px; font-size: 34px; l
 .primary-button:enabled:hover { background: var(--accent-hover); }
 .secondary-button:enabled:hover { background: var(--line-strong); }
 
-/* Status bar & alert */
-.status-bar {
-  min-height: 34px;
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 10px;
-  font-size: 13px;
-  color: var(--status-ink);
-  padding: 4px 0 10px;
-}
-
-.status-action {
-  height: 26px;
-  padding: 0 11px;
-  border-radius: var(--radius-pill);
-  background: var(--status-surface);
-  border: 1px solid var(--status-border);
-  color: var(--status-ink);
-  font-size: 12px;
-  font-weight: 550;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  transition: background-color 120ms ease, color 120ms ease;
-}
-
-.status-action:hover:not(:disabled) {
-  background: var(--bg-active);
-  color: var(--ink);
-}
-
+/* Error alert */
 .error-banner {
   display: flex;
   align-items: center;
@@ -345,8 +314,7 @@ h1 { width: fit-content; max-width: 100%; border-radius: 6px; font-size: 34px; l
 }
 
 
-.status-bar:has(> span:empty:only-child) { min-height: 0; padding: 0; }
-.status-bar, .error-banner { overflow-wrap: anywhere; }
+.error-banner { overflow-wrap: anywhere; }
 .task-section { margin-top: 30px; }
 .task-section + .task-section { margin-top: 21px; }
 .columns, .task-row {

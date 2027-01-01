@@ -30,6 +30,13 @@ type UseVoiceDictationOptions = {
   onFocusCommand: () => void
 }
 
+function isAbortError(err: unknown): boolean {
+  return (
+    (err instanceof DOMException || err instanceof Error || (typeof err === 'object' && err !== null && 'name' in err)) &&
+    String((err as { name?: unknown }).name ?? '') === 'AbortError'
+  )
+}
+
 function stopStreamTracks(stream: MediaStream | null) {
   if (!stream) return
   for (const track of stream.getTracks()) {
@@ -172,6 +179,10 @@ export function useVoiceDictation(options: UseVoiceDictationOptions) {
       stream = await navigator.mediaDevices.getUserMedia({ audio: true })
     } catch (err) {
       if (!voiceGuard.current.isLatest(requestId)) return
+      if (isAbortError(err)) {
+        cancelVoice()
+        return
+      }
       failVoice(describeMicError(err, optionsRef.current.lang))
       return
     }
@@ -194,6 +205,10 @@ export function useVoiceDictation(options: UseVoiceDictationOptions) {
         ? new MediaRecorder(stream, { mimeType: preferredMime })
         : new MediaRecorder(stream)
     } catch (err) {
+      if (isAbortError(err)) {
+        cancelVoice()
+        return
+      }
       failVoice(describeMicError(err, optionsRef.current.lang))
       return
     }
@@ -278,6 +293,10 @@ export function useVoiceDictation(options: UseVoiceDictationOptions) {
     try {
       recorder.start()
     } catch (err) {
+      if (isAbortError(err)) {
+        cancelVoice()
+        return
+      }
       failVoice(describeMicError(err, optionsRef.current.lang))
       return
     }
