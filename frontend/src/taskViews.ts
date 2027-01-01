@@ -172,7 +172,8 @@ export function formatUpcomingHeading(isoDate: string, todayIso: string): string
   return sameYear ? fullDayFormatter.format(date) : fullDayYearFormatter.format(date)
 }
 
-export function formatDisplayTime(dueTime: string): string {
+export function formatDisplayTime(dueTime: string, use24 = false): string {
+  if (use24) return dueTime
   const match = TIME_24H_PATTERN.exec(dueTime)
   if (!match) return dueTime
 
@@ -183,13 +184,13 @@ export function formatDisplayTime(dueTime: string): string {
   return `${hour12}:${minute} ${period}`
 }
 
-export function describeCandidate(task: Todo, listName: string, todayIso: string): string {
+export function describeCandidate(task: Todo, listName: string, todayIso: string, use24 = false): string {
   return [
     '#' + task.id + ' ' + task.title,
     task.description,
     listName,
     task.due_date ? formatShortDate(task.due_date, todayIso) : 'No due date',
-    task.due_time && formatDisplayTime(task.due_time),
+    task.due_time && formatDisplayTime(task.due_time, use24),
     task.status === 'done' ? 'Completed' : 'Open',
   ].filter(Boolean).join(' · ')
 }
@@ -296,4 +297,37 @@ export function viewIncludesTask(task: Todo, view: NavView): boolean {
 
   const listId = getListViewId(view)
   return listId !== null && task.status === 'open' && task.list_id === listId
+}
+
+// Use UTC only for date arithmetic. Deadlines are local wall-clock values, never instants.
+export function selectWeek(todos: Todo[], anchor: string, listId: number | null) {
+  const start = addDaysIso(anchor, -((new Date(anchor).getUTCDay() + 6) % 7))
+  const year = Number(addDaysIso(start, 3).slice(0, 4)) // ISO week belongs to its Thursday.
+  const number = Math.ceil((Date.parse(addDaysIso(start, 3)) - Date.UTC(year, 0, 1) + 86400000) / 604800000)
+  const days = Array.from({ length: 7 }, (_, i) => ({
+    date: addDaysIso(start, i),
+    allDay: [] as Todo[],
+    timed: [] as { task: Todo; minutes: number }[],
+  }))
+  let first = 8
+  let endHour = 20
+  for (const task of todos) {
+    if (!isActiveOpen(task) || !task.due_date || (listId !== null && task.list_id !== listId)) continue
+    const day = days.find(d => d.date === task.due_date)
+    if (!day) continue
+    if (!task.due_time) {
+      day.allDay.push(task)
+      continue
+    }
+    const [hour, minute] = task.due_time.split(':').map(Number)
+    day.timed.push({ task, minutes: hour * 60 + minute })
+    first = Math.min(first, hour - hour % 2)
+    endHour = Math.max(endHour, hour - hour % 2 + 2)
+  }
+  for (const day of days) day.timed.sort((a, b) => a.minutes - b.minutes || a.task.id - b.task.id)
+  const hours = Array.from({ length: (endHour - first) / 2 }, (_, i) => first + i * 2)
+  const end = days[6].date
+  const title = longMonthDayFormatter.format(new Date(start)) + ' – ' +
+    (start.slice(0, 7) === end.slice(0, 7) ? Number(end.slice(-2)) : longMonthDayFormatter.format(new Date(end)))
+  return { start, title, number, year, days, hours, endHour, hasAllDay: days.some(day => day.allDay.length > 0) }
 }

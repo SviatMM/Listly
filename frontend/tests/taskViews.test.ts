@@ -14,6 +14,7 @@ import {
   isOverdue,
   parseIsoDateParts,
   selectTaskStream,
+  selectWeek,
   selectUpcomingGroups,
   viewIncludesTask,
 } from '../src/taskViews.ts'
@@ -243,4 +244,43 @@ it('labels same-title candidates with their list, distinct deadlines and complet
   const second = makeTodo({ id: 2, title: 'Tea', due_date: '2027-01-13', due_time: '15:37' })
   assert.equal(describeCandidate(first, 'Inbox', '2027-01-01'), '#1 Tea · Inbox · Jan 12 · 2:23 PM · Completed')
   assert.equal(describeCandidate(second, 'Inbox', '2027-01-01'), '#2 Tea · Inbox · Jan 13 · 3:37 PM · Open')
+})
+
+describe('weekly deadlines', () => {
+  it('uses a Monday start and the ISO week-year, including Sundays and New Year', () => {
+    const week = selectWeek([], '2027-01-03', null)
+    assert.equal(week.start, '2026-12-28')
+    assert.equal(week.days[6].date, '2027-01-03')
+    assert.equal(week.title, 'December 28 – January 3')
+    assert.equal(week.year, 2026)
+    assert.equal(week.number, 53)
+    assert.equal(selectWeek([], '2027-01-04', 1).number, 1)
+    assert.equal(selectWeek([], '2026-06-10', null).title, 'June 8 – 14')
+  })
+
+  it('filters by list and excludes missing dates, other weeks, Trash and completed tasks', () => {
+    const due_date = '2026-03-29'
+    const tasks = [
+      makeTodo({ id: 1, due_date }), makeTodo({ id: 2, list_id: 2, due_date }),
+      makeTodo({ id: 3, due_date, status: 'done' }), makeTodo({ id: 4, due_date, deleted_at: 'removed' }),
+      makeTodo({ id: 5 }), makeTodo({ id: 6, due_date: '2026-03-30' }),
+    ]
+    assert.deepEqual(selectWeek(tasks, due_date, null).days[6].allDay, tasks.slice(0, 2))
+    assert.deepEqual(selectWeek(tasks, due_date, 2).days[6].allDay, [tasks[1]])
+    assert.equal(selectWeek(tasks, due_date, 3).hasAllDay, false)
+  })
+
+  it('retains coincident deadlines, exact minutes, midnight and late hours', () => {
+    const date = '2026-06-08'
+    const tasks = ['23:59', '15:37', '00:00', '15:37'].map((due_time, i) =>
+      makeTodo({ id: i + 1, due_date: date, due_time }))
+    const week = selectWeek(tasks, date, null)
+    assert.deepEqual(week.days[0].timed.map(t => t.task.id), [3, 2, 4, 1])
+    assert.deepEqual(week.days[0].timed.map(t => t.minutes), [0, 937, 937, 1439])
+    assert.equal(week.hours[0], 0)
+    assert.equal(week.endHour, 24)
+    assert.equal(week.hasAllDay, false)
+    assert.equal(formatDisplayTime('15:37', true), '15:37')
+    assert.equal(formatDisplayTime('15:37'), '3:37 PM')
+  })
 })

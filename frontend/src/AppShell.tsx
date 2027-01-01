@@ -17,11 +17,13 @@ import {
   type TaskList,
   type Todo,
 } from './api'
-import { SettingsDialog } from './SettingsDialog'
+import { Settings } from './Settings'
+import { Calendar } from './Calendar'
+import { readPreferences, savePreferences, type Preferences } from './preferences'
 import { TaskIsland } from './TaskIsland'
 import { TaskRow } from './TaskRow'
 import { timeError } from './timeInput'
-import { TaskNavigation, TopBar } from './TaskNavigation'
+import { TaskNavigation, TopBar, type Page } from './TaskNavigation'
 import { Icon, type IconName } from './icons'
 import { CreateTaskDialog, DeleteConfirmDialog, type TaskDraft } from './TaskDialogs'
 import {
@@ -115,7 +117,12 @@ export function AppShell() {
   const [hasUnconfirmedDraft, setHasUnconfirmedDraft] = useState(false)
   const [draft, setDraft] = useState<TaskDraft>(() => makeEmptyDraft(1, ''))
   const [settings, setSettings] = useState<ServerSettings>()
-  const [settingsOpen, setSettingsOpen] = useState(false)
+  const [page, setPage] = useState<Page>('Tasks')
+  const [calendarWeek, setCalendarWeek] = useState<string>()
+  const [calendarList, setCalendarList] = useState<number | null>(null)
+  const [preferences, setPreferences] = useState(readPreferences)
+  const [completion, setCompletion] = useState('')
+  const settingsOpen = page !== 'Tasks' && page !== 'Calendar'
   const [settingsLoading, setSettingsLoading] = useState(false)
   const [settingsSaving, setSettingsSaving] = useState(false)
   const [settingsError, setSettingsError] = useState('')
@@ -138,22 +145,26 @@ export function AppShell() {
   const addTaskButton = useRef<HTMLButtonElement>(null)
   const statusActionRef = useRef<HTMLButtonElement>(null)
   const headingRef = useRef<HTMLHeadingElement>(null)
+  const workspace = useRef<HTMLElement>(null)
   const pendingFocus = useRef<'delete' | 'form' | 'complete' | 'command' | null>(null)
   const pendingCreation = useRef<number | null>(null)
   const commandDeletePending = useRef(false)
   const cancelButton = useRef<HTMLButtonElement>(null)
   const formDialog = useRef<HTMLDialogElement>(null)
   const titleRef = useRef<HTMLInputElement>(null)
-  const settingsDialog = useRef<HTMLDialogElement>(null)
-  const settingsCloseButton = useRef<HTMLButtonElement>(null)
-  const settingsTrigger = useRef<HTMLButtonElement | null>(null)
+  const settingsTrigger = useRef<HTMLButtonElement>(null)
+  const [previousPage, setPreviousPage] = useState<'Tasks' | 'Calendar'>('Tasks')
+
+  function preferredList(lists: TaskList[]) {
+    return lists.find(list => list.id === preferences.defaultList) ?? findInboxList(lists)
+  }
 
   function getDefaultListId(lists: TaskList[]): number {
     const activeListId = getListViewId(view)
     if (activeListId !== null && lists.some(list => list.id === activeListId)) {
       return activeListId
     }
-    return findInboxList(lists)?.id ?? lists[0]?.id ?? 1
+    return preferredList(lists)?.id ?? lists[0]?.id ?? 1
   }
 
   function resetDraft(lists: TaskList[]) {
@@ -164,6 +175,7 @@ export function AppShell() {
 
   function clearNotice() {
     setNotice('')
+    setCompletion('')
     setNoticeAction(null)
     setChoices(undefined)
   }
@@ -215,8 +227,7 @@ export function AppShell() {
         commandInput.current &&
         !commandInput.current.hidden &&
         !formDialog.current?.open &&
-        !confirmDialog.current?.open &&
-        !settingsDialog.current?.open
+        !confirmDialog.current?.open
       ) {
         pendingFocus.current = null
         commandInput.current.focus()
@@ -245,6 +256,7 @@ export function AppShell() {
   function selectView(nextView: NavView, highlightId?: number) {
     if (voiceState !== 'idle') cancelVoice(true)
     else voiceListIdRef.current = null
+    setPage('Tasks')
     setView(nextView)
     clearNotice()
     setRecent(highlightId)
@@ -262,9 +274,9 @@ export function AppShell() {
         setData(snapshot)
         if (!initializedView.current) {
           initializedView.current = true
-          const inboxList = findInboxList(snapshot.lists)
-          if (inboxList) {
-            setView(`list:${inboxList.id}`)
+          const initial = preferredList(snapshot.lists)
+          if (initial) {
+            setView(`list:${initial.id}`)
           }
         }
         if (pendingCreation.current && snapshot.todos.some(task => task.id === pendingCreation.current)) {
@@ -387,8 +399,7 @@ export function AppShell() {
         event.key !== 'Escape' ||
         event.defaultPrevented ||
         formDialog.current?.open ||
-        confirmDialog.current?.open ||
-        settingsDialog.current?.open
+        confirmDialog.current?.open
       ) {
         return
       }
@@ -412,8 +423,7 @@ export function AppShell() {
       pendingDelete ||
       voiceState !== 'idle' ||
       formDialog.current?.open ||
-      confirmDialog.current?.open ||
-      settingsDialog.current?.open
+      confirmDialog.current?.open
     ) {
       return
     }
@@ -441,41 +451,38 @@ export function AppShell() {
     restoreFocus(trigger, statusActionRef.current ?? headingRef.current)
   }, [pendingDelete, saving, loading, view, voiceState])
 
-  function openSettings(trigger: HTMLButtonElement) {
-    if (busy || settingsSaving || pendingDelete) return
+  function navigate(next: Page) {
+    if (busy || pendingDelete) return
     if (voiceState !== 'idle') cancelVoice(true)
+    voiceListIdRef.current = null
     clearNotice()
-    settingsTrigger.current = trigger
-    setSettingsError('')
     setSettingsNotice('')
-    setSettingsOpen(true)
-    settingsDialog.current?.showModal()
-    settingsCloseButton.current?.focus()
-    void loadServerSettings(true)
+    if (next !== 'Tasks' && next !== 'Calendar' && !settingsOpen) {
+      setPreviousPage(page)
+      void loadServerSettings(true)
+    }
+    if (page !== next) setCollapsed(false)
+    if (next === 'Tasks' && page === 'Tasks') setView(defaultTasksView)
+    workspace.current?.scrollTo(0, 0)
+    setPage(next)
   }
 
-  function closeSettings() {
-    if (settingsSaving) return
-    settingsDialog.current?.close()
-  }
-
-  const handleSettingsNativeClose: ReactEventHandler<HTMLDialogElement> = () => {
-    setSettingsOpen(false)
-    setSettingsError('')
-    setSettingsNotice('')
-    const trigger = settingsTrigger.current
-    settingsTrigger.current = null
-    restoreFocus(trigger, headingRef.current)
+  function changePreference(patch: Partial<Preferences>) {
+    const next = { ...preferences, ...patch }
+    setPreferences(next)
+    setSettingsNotice(savePreferences(next) ? '' : 'Browser storage unavailable. Changes apply until reload.')
   }
 
   async function saveServerSettings(patch: SettingsUpdate): Promise<boolean> {
     if (settingsSaving) return false
+    const trigger = document.activeElement
     setSettingsSaving(true)
     setSettingsError('')
     setSettingsNotice('')
     try {
       const updated = await updateSettings(patch)
       setSettings(updated)
+      setData(current => current && { ...current, mode: updated.action_mode })
       const synced = await refresh()
       const baseMessage = patch.clear_api_key
         ? 'Saved API key removed from the server.'
@@ -484,8 +491,6 @@ export function AppShell() {
         ? baseMessage
         : `${baseMessage} Reload the list to refresh the current mode.`
       setSettingsNotice(message)
-      setNotice(message)
-      setNoticeAction(null)
       return true
     } catch (err) {
       setSettingsError(
@@ -496,6 +501,11 @@ export function AppShell() {
       return false
     } finally {
       setSettingsSaving(false)
+      requestAnimationFrame(() => {
+        if (document.activeElement !== document.body) return
+        if (trigger instanceof HTMLElement && trigger.isConnected) trigger.focus()
+        else settingsTrigger.current?.focus()
+      })
     }
   }
 
@@ -621,10 +631,8 @@ export function AppShell() {
 
   async function showCompletion(id: number, listId: number, unchanged: boolean): Promise<boolean> {
     if (!await refresh({ id, listId, state: 'done' })) return false
-    setRecent(id)
     setTodayCompletedOpen(true)
-    setNotice(unchanged ? 'Task was already completed.' : 'Task completed.')
-    setNoticeAction({ label: 'View in Completed', targetView: 'completed', highlightId: id })
+    setCompletion(unchanged ? 'Task was already completed.' : 'Task completed.')
     return true
   }
 
@@ -866,7 +874,7 @@ export function AppShell() {
     const targetList = (capturedId !== null ? lists.find(item => item.id === capturedId) : undefined) ?? commandList
     const listId = targetList.id
     voiceListIdRef.current = null
-    headingRef.current?.scrollIntoView({ block: 'nearest' })
+    workspace.current?.scrollTo(0, 0)
     setSaving(true)
     clearNotice()
     setError('')
@@ -1001,12 +1009,14 @@ export function AppShell() {
   const lists = data?.lists ?? []
   const todos = data?.todos ?? []
   const counts = computeSidebarCounts(todos, lists)
-  const inboxList = findInboxList(lists)
-  const defaultTasksView: NavView = inboxList ? `list:${inboxList.id}` : 'all'
+  const defaultList = preferredList(lists)
+  const defaultTasksView: NavView = defaultList ? `list:${defaultList.id}` : 'all'
   const activeListId = getListViewId(view)
   const activeList = activeListId !== null ? lists.find(list => list.id === activeListId) : undefined
-  const commandList = activeList ?? inboxList ?? lists[0]
-  const busy = saving || loading
+  const calendarTarget = lists.find(list => list.id === calendarList)
+  const inCalendar = page === 'Calendar' || (settingsOpen && previousPage === 'Calendar')
+  const commandList = (inCalendar ? calendarTarget : activeList) ?? defaultList ?? lists[0]
+  const busy = saving || loading || settingsSaving
   const inTrash = view === 'trash'
   const pendingDeleteTask = pendingDelete ? todos.find(task => task.id === pendingDelete.id) : undefined
 
@@ -1016,8 +1026,8 @@ export function AppShell() {
   const subtitle = archive
     ? `${count} ${count === 1 ? 'task' : 'tasks'}${inTrash ? ' in Trash (read-only)' : ''}`
     : formatHeaderDate(todayIso)
-  const stream = archive ? null : selectTaskStream(todos, view, todayIso)
-  const flatTasks = archive ? todos.filter(task => viewIncludesTask(task, view)) : null
+  const stream = page !== 'Tasks' || archive ? null : selectTaskStream(todos, view, todayIso)
+  const flatTasks = page === 'Tasks' && archive ? todos.filter(task => viewIncludesTask(task, view)) : null
 
   function taskRows(tasks: Todo[]) {
     return tasks.map(task => (
@@ -1027,6 +1037,7 @@ export function AppShell() {
         list={lists.find(list => list.id === task.list_id)}
         view={view}
         todayIso={todayIso}
+        use24={preferences.use24}
         busy={busy}
         recent={recent === task.id}
         onComplete={complete}
@@ -1036,13 +1047,12 @@ export function AppShell() {
   }
 
   return (
-    <div className={collapsed ? 'app collapsed' : 'app'} onKeyDown={event => {
+    <div data-theme={preferences.theme} className={collapsed ? 'app collapsed' : 'app'} onKeyDown={event => {
       if (
         event.key !== 'Escape' ||
         event.defaultPrevented ||
         formDialog.current?.open ||
-        confirmDialog.current?.open ||
-        settingsDialog.current?.open
+        confirmDialog.current?.open
       ) {
         return
       }
@@ -1052,11 +1062,15 @@ export function AppShell() {
       } else if (voiceState !== 'idle') {
         event.preventDefault()
         cancelVoice()
+      } else if (settingsOpen && !busy) {
+        event.preventDefault()
+        navigate(previousPage)
+        settingsTrigger.current?.focus()
       }
     }}>
       <TopBar collapsed={collapsed} toggle={() => setCollapsed(!collapsed)}>
         <TaskIsland inputRef={commandInput} cancelButtonRef={cancelVoiceButton} stopButtonRef={stopVoiceButton} text={command} listName={commandList?.name}
-          busy={busy} mode={data?.mode} sttReady={settings?.stt_ready}
+          busy={busy} mode={data?.mode ?? settings?.action_mode} sttReady={settings?.stt_ready}
           voiceState={voiceState}
           recordingSeconds={recordingSeconds}
           onEdit={text => {
@@ -1071,11 +1085,18 @@ export function AppShell() {
       </TopBar>
       <div className="shell-body">
         <TaskNavigation lists={lists} counts={counts} busy={busy} view={view}
-          selectView={selectView} defaultView={defaultTasksView} onOpenSettings={openSettings} />
+          selectView={selectView} page={page} navigate={navigate} settingsTrigger={settingsTrigger}
+          calendarList={calendarTarget?.id ?? null} filterCalendar={id => {
+            if (voiceState !== 'idle') cancelVoice(true)
+            voiceListIdRef.current = null
+            clearNotice()
+            setCalendarList(id)
+          }} />
 
-        <main className="workspace" data-view={view}>
+        <main ref={workspace} className="workspace" data-view={page === 'Tasks' ? view : page}>
+          <span className="sr-only" role="status">{completion}</span>
           <div className="workspace-inner">
-            <header className="workspace-header">
+            {page === 'Tasks' && <header className="workspace-header">
               <div className="workspace-title-block">
                 <h1 ref={headingRef} tabIndex={-1}>
                   {heading}
@@ -1099,7 +1120,7 @@ export function AppShell() {
                   Add task
                 </button>
               )}
-            </header>
+            </header>}
 
             <div className="status-bar" role="status" aria-live="polite">
               <span>{notice || (saving ? 'Working…' : loading ? 'Loading tasks…' : '')}</span>
@@ -1128,7 +1149,7 @@ export function AppShell() {
                   if (!task || !commandList) return <span key={candidate.id}>Task changed. Reload the list.</span>
                   return <button type="button" key={candidate.id} className="status-action" disabled={busy}
                     onClick={() => void runCommand(candidate)}>
-                    {choices.action === 'delete_todo' ? 'Move to Trash' : 'Complete'} · {describeCandidate(task, commandList.name, todayIso)}
+                    {choices.action === 'delete_todo' ? 'Move to Trash' : 'Complete'} · {describeCandidate(task, commandList.name, todayIso, preferences.use24)}
                   </button>
                 })}
                 <button type="button" className="status-action" onClick={cancelChoices}>Cancel</button>
@@ -1148,6 +1169,14 @@ export function AppShell() {
                 </button>
               </div>
             )}
+
+            {page === 'Calendar' && <Calendar todos={todos} today={todayIso} anchor={calendarWeek} setAnchor={setCalendarWeek}
+              listId={calendarTarget?.id ?? null} use24={preferences.use24} />}
+            {settingsOpen && <Settings tab={page} settings={settings} busy={busy || voiceState !== 'idle'}
+              loading={settingsLoading} error={settingsError} notice={settingsNotice}
+              lists={lists} defaultList={defaultList ?? lists[0]} preferences={preferences}
+              onPreference={changePreference} onSave={saveServerSettings}
+              onRetry={() => void loadServerSettings(true)} />}
 
             {data && stream && (
               <>
@@ -1233,6 +1262,7 @@ export function AppShell() {
         lists={lists}
         draft={draft}
         todayIso={todayIso}
+        use24={preferences.use24}
         saving={saving}
         formError={formError}
         onDraftChange={updateDraft}
@@ -1247,22 +1277,9 @@ export function AppShell() {
         preview={pendingDelete}
         task={pendingDeleteTask}
         todayIso={todayIso}
+        use24={preferences.use24}
         saving={saving}
         onResolve={accept => void finishDelete(accept)}
-      />
-
-      <SettingsDialog
-        dialogRef={settingsDialog}
-        closeButtonRef={settingsCloseButton}
-        open={settingsOpen}
-        settings={settings}
-        loading={settingsLoading}
-        saving={settingsSaving}
-        error={settingsError}
-        notice={settingsNotice}
-        onSave={saveServerSettings}
-        onClose={closeSettings}
-        onNativeClose={handleSettingsNativeClose}
       />
     </div>
   )

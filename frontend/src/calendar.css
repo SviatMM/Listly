@@ -1,0 +1,70 @@
+.week-header { gap: 6px; }
+.week-header button[aria-label] {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  color: var(--ink-2);
+}
+.week-header button[aria-label]:hover { background: var(--bg-hover); }
+.week-header .secondary-button { margin-right: 10px; min-width: 83px; }
+.week-scroll { margin: 32px -20px 0 0; overflow: auto; }
+.week-grid { min-width: 754px; font-size: 13px; }
+.week-band { display: grid; grid-template-columns: 57px repeat(7, minmax(0, 1fr)); }
+.week-band > span, .hour-labels {
+  position: sticky;
+  left: 0;
+  background: var(--bg-canvas);
+  color: var(--ink-2);
+  font-size: 12px;
+  text-align: right;
+  padding-right: 14px;
+  z-index: 1;
+}
+.week-days { text-align: center; color: var(--ink-2); padding-bottom: 12px; }
+.week-day time {
+  display: grid;
+  place-items: center;
+  margin: 7px auto 0;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  color: var(--ink);
+  font-size: 16px;
+  font-weight: 500;
+}
+.week-day[aria-current] time { background: var(--accent); color: var(--accent-ink); }
+.week-band ul { list-style: none; padding: 0 5px; min-width: 0; }
+.all-day { align-items: start; margin-bottom: 15px; }
+.all-day span { padding-top: 6px; }
+.all-day .deadline { height: auto; padding-block: 7px; }
+.schedule ul {
+  display: flex;
+  flex-direction: column;
+  background: repeating-linear-gradient(var(--line) 0 1px, transparent 1px 72px);
+  border-left: 1px solid var(--line);
+  padding-right: 6px;
+}
+.hour-labels span { display: block; height: 72px; line-height: 16px; transform: translateY(-8px); }
+.hour-labels span:last-child { height: 12px; }
+.deadline {
+  height: 43px;
+  margin-bottom: 4px;
+  padding: 5px 9px;
+  background: var(--bg-active);
+  border-radius: 11px;
+  line-height: 17px;
+}
+.deadline strong { display: block; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.all-day strong { white-space: normal; overflow-wrap: anywhere; }
+.deadline time { color: var(--ink-2); font-size: 11px; }
+@media (max-width: 1000px) {
+  .week-scroll { margin-right: 0; }
+}
+@media (max-width: 640px) {
+  .week-header { flex-wrap: wrap; }
+  .week-header .workspace-title-block { min-width: 100%; }
+  .week-header .secondary-button { margin-right: auto; }
+  .week-scroll { margin-top: 20px; }
+}

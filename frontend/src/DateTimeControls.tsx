@@ -436,11 +436,13 @@ function TimeWheel({ label, value, max, onChange }: {
 export function TimePickerRow({
   value,
   hasDate,
+  use24,
   disabled = false,
   onChange,
 }: {
   value: string
   hasDate: boolean
+  use24: boolean
   disabled?: boolean
   onChange: (time: string) => void
 }) {
@@ -484,7 +486,7 @@ export function TimePickerRow({
           Time
         </span>
         <span className="prop-value">
-          {invalid ? 'Invalid time' : value ? formatDisplayTime(value) : 'No time'}
+          {invalid ? 'Invalid time' : value ? formatDisplayTime(value, use24) : 'No time'}
           <Icon name="chevronDown" size={16} />
         </span>
       </button>

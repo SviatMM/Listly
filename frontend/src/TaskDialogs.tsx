@@ -18,6 +18,7 @@ export function CreateTaskDialog({
   lists,
   draft,
   todayIso,
+  use24,
   saving,
   formError,
   onDraftChange,
@@ -30,6 +31,7 @@ export function CreateTaskDialog({
   lists: TaskList[]
   draft: TaskDraft
   todayIso: string
+  use24: boolean
   saving: boolean
   formError: string
   onDraftChange: (patch: Partial<TaskDraft>) => void
@@ -97,6 +99,7 @@ export function CreateTaskDialog({
                 onChange={dueDate => onDraftChange({ dueDate })}
               />
               <TimePickerRow
+                use24={use24}
                 value={draft.dueTime}
                 hasDate={Boolean(draft.dueDate)}
                 disabled={saving}
@@ -129,6 +132,7 @@ export function DeleteConfirmDialog({
   preview,
   task,
   todayIso,
+  use24,
   saving,
   onResolve,
 }: {
@@ -137,6 +141,7 @@ export function DeleteConfirmDialog({
   preview: DeletePreview | undefined
   task: Todo | undefined
   todayIso: string
+  use24: boolean
   saving: boolean
   onResolve: (accept: boolean) => void
 }) {
@@ -173,7 +178,7 @@ export function DeleteConfirmDialog({
             <span className="delete-preview-due">
               <Icon name={task.due_time ? 'clock' : 'calendar'} size={14} />
               {formatShortDate(task.due_date, todayIso)}
-              {task.due_time ? ` · ${formatDisplayTime(task.due_time)}` : ''}
+              {task.due_time ? ` · ${formatDisplayTime(task.due_time, use24)}` : ''}
             </span>
           )}
         </div>

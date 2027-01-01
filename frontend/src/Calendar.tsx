@@ -1,0 +1,103 @@
+import { useEffect, useRef } from 'react'
+import type { Todo } from './api'
+import { Icon } from './icons'
+import { addDaysIso, formatDisplayTime, formatHeaderDate, selectWeek } from './taskViews'
+import './calendar.css'
+
+const weekdays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
+
+function hourLabel(hour: number, use24: boolean) {
+  if (use24) return String(hour).padStart(2, '0') + ':00'
+  return (hour % 12 || 12) + (hour < 12 ? ' AM' : ' PM')
+}
+
+export function Calendar({ todos, today, listId, use24, anchor, setAnchor }: {
+  todos: Todo[]
+  today: string
+  listId: number | null
+  use24: boolean
+  anchor?: string
+  setAnchor: (date?: string) => void
+}) {
+  const week = selectWeek(todos, anchor ?? today, listId)
+  const grid = useRef<HTMLDivElement>(null)
+  const current = week.days.findIndex(day => day.date === today)
+  useEffect(() => {
+    const el = grid.current
+    if (!el) return
+    const width = el.querySelector('.week-day')?.clientWidth ?? 0
+    el.scrollLeft = current < 0 ? 0 : width * current - (el.clientWidth - width - 56) / 2
+  }, [current, week.start])
+
+  function card(task: Todo, offset = 0) {
+    const time = task.due_time && formatDisplayTime(task.due_time, use24)
+    return (
+      <li key={task.id} className="deadline" title={task.title} style={{ marginTop: offset }}>
+        <strong>{task.title}</strong>
+        {time && <time dateTime={task.due_date + 'T' + task.due_time}>{time}</time>}
+      </li>
+    )
+  }
+
+  return (
+    <section aria-label="Weekly calendar">
+      <header className="workspace-header week-header">
+        <div className="workspace-title-block" aria-live="polite">
+          <h1 tabIndex={-1}>{week.title}</h1>
+          <p className="workspace-subtitle">Week {week.number} · {week.year}</p>
+        </div>
+        <button type="button" className="secondary-button" onClick={() => {
+          setAnchor(undefined)
+          grid.current?.querySelector('[aria-current="date"]')?.scrollIntoView({ block: 'nearest', inline: 'center' })
+        }}>Today</button>
+        <button type="button" aria-label="Previous week" onClick={() => setAnchor(addDaysIso(week.start, -7))}>
+          <Icon name="chevronLeft" />
+        </button>
+        <button type="button" aria-label="Next week" onClick={() => setAnchor(addDaysIso(week.start, 7))}>
+          <Icon name="chevronRight" />
+        </button>
+      </header>
+      <div className="week-scroll" ref={grid} role="region" aria-label="Deadlines by day" tabIndex={0}>
+        <div className="week-grid">
+          <div className="week-band week-days">
+            <span />
+            {week.days.map(({ date }, index) => (
+              <div key={date} className="week-day" aria-current={date === today ? 'date' : undefined}>
+                {weekdays[index]}<time dateTime={date}>{Number(date.slice(-2))}</time>
+              </div>
+            ))}
+          </div>
+          {week.hasAllDay && (
+            <div className="week-band all-day">
+              <span>All day</span>
+              {week.days.map(day => (
+                <ul aria-label={formatHeaderDate(day.date) + ', all day'} key={day.date}>
+                  {day.allDay.map(task => card(task))}
+                </ul>
+              ))}
+            </div>
+          )}
+          <div className="week-band schedule">
+            <div className="hour-labels" aria-hidden="true">
+              {[...week.hours, week.endHour].map(hour => <span key={hour}>{hourLabel(hour % 24, use24)}</span>)}
+            </div>
+            {week.days.map(day => {
+              let bottom = 0
+              return (
+                <ul aria-label={formatHeaderDate(day.date)} key={day.date}>
+                  {day.timed.map(({ task, minutes }) => {
+                    // 36 px per hour. Stack close deadlines only in their own day.
+                    const top = Math.max(bottom, (minutes - week.hours[0] * 60) * 0.6)
+                    const gap = top - bottom
+                    bottom = top + 47
+                    return card(task, gap)
+                  })}
+                </ul>
+              )
+            })}
+          </div>
+        </div>
+      </div>
+    </section>
+  )
+}

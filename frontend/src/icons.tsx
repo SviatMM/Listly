@@ -6,6 +6,8 @@ export type IconName =
   | 'tasks'
   | 'calendar'
   | 'settings'
+  | 'appearance'
+  | 'key'
   | 'all'
   | 'inbox'
   | 'folder'
@@ -41,6 +43,10 @@ function renderIcon(name: IconName) {
           <path d="M8 3v4M16 3v4M3.5 10h17" />
         </>
       )
+    case 'appearance':
+      return <><circle cx="12" cy="12" r="4.5" /><path d="M12 1v3m0 16v3M1 12h3m16 0h3M4 4l2 2m12 12 2 2M4 20l2-2M18 6l2-2" /></>
+    case 'key':
+      return <path d="M12 12a5.8 5.8 0 1 1 4 3l-2 2h-3v3H8v2H2v-4zM17 7h.2" />
     case 'settings':
       return (
         <>

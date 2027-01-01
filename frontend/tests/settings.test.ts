@@ -42,38 +42,19 @@ it('validates settings drafts and omits blank api keys when building patches', (
     /Speech-to-text model/i,
   )
 
-  assert.deepEqual(
-    buildSettingsPatch({
-      actionMode: 'live',
-      apiKey: '   ',
-      modelName: '  gpt-model  ',
-      sttModel: '  ',
-      speechLanguage: 'uk',
-    }),
-    {
-      action_mode: 'live',
-      model_name: 'gpt-model',
-      stt_model: null,
-      speech_language: 'uk',
-    },
-  )
+  assert.deepEqual(buildSettingsPatch({ voice: false, apiKey: '  ', model: '  gpt-model  ' }),
+    { model_name: 'gpt-model' })
+  assert.deepEqual(buildSettingsPatch({ voice: false, apiKey: ' sk-dummy-999 ', model: 'm1' }),
+    { api_key: 'sk-dummy-999', model_name: 'm1' })
+})
 
-  assert.deepEqual(
-    buildSettingsPatch({
-      actionMode: 'live',
-      apiKey: ' sk-dummy-999 ',
-      modelName: 'm1',
-      sttModel: 's1',
-      speechLanguage: 'en',
-    }),
-    {
-      action_mode: 'live',
-      api_key: 'sk-dummy-999',
-      model_name: 'm1',
-      stt_model: 's1',
-      speech_language: 'en',
-    },
-  )
+it('saves only the selected settings category, without changing Demo/Live or other models', () => {
+  assert.deepEqual(buildSettingsPatch({ voice: true, model: ' s1 ', language: 'uk' }),
+    { speech_language: 'uk', stt_model: 's1' })
+  assert.deepEqual(buildSettingsPatch({ voice: true, model: ' ', language: 'auto' }),
+    { speech_language: 'auto', stt_model: null })
+  assert.deepEqual(buildSettingsPatch({ voice: false, model: ' ', apiKey: '' }),
+    { model_name: null })
 })
 
 it('reads and updates local server settings with no-store cache and rejects leaked secret fields', async () => {

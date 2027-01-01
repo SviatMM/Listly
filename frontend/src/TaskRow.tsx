@@ -8,6 +8,7 @@ export function TaskRow({
   list,
   view,
   todayIso,
+  use24,
   busy,
   recent,
   onComplete,
@@ -17,6 +18,7 @@ export function TaskRow({
   list?: TaskList
   view: NavView
   todayIso: string
+  use24: boolean
   busy: boolean
   recent: boolean
   onComplete: (task: Todo, checkbox: HTMLInputElement) => void
@@ -28,7 +30,7 @@ export function TaskRow({
   const complete = task.status === 'done'
   const overdue = isOverdue(task, todayIso)
   const listName = list?.name ?? 'Unknown list'
-  const dueTimeLabel = task.due_time ? formatDisplayTime(task.due_time) : ''
+  const dueTimeLabel = task.due_time ? formatDisplayTime(task.due_time, use24) : ''
 
   const rowClass = [
     'task-row',

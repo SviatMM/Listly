@@ -1,17 +1,15 @@
-import type { ActionMode, SettingsUpdate, SpeechLanguage } from './api'
+import type { SettingsUpdate, SpeechLanguage } from './api'
 
 const MODEL_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/
 const PRINTABLE_ASCII_PATTERN = /^[\x21-\x7e]{1,256}$/
 
 export type SettingsDraft = {
-  actionMode: ActionMode
   apiKey: string
   modelName: string
   sttModel: string
-  speechLanguage: SpeechLanguage
 }
 
-export function validateSettingsDraft(draft: Pick<SettingsDraft, 'apiKey' | 'modelName' | 'sttModel'>): string | null {
+export function validateSettingsDraft(draft: SettingsDraft): string | null {
   const key = draft.apiKey.trim()
   if (key && !PRINTABLE_ASCII_PATTERN.test(key)) {
     return 'API key must use printable ASCII characters without spaces.'
@@ -27,16 +25,10 @@ export function validateSettingsDraft(draft: Pick<SettingsDraft, 'apiKey' | 'mod
   return null
 }
 
-export function buildSettingsPatch(draft: SettingsDraft): SettingsUpdate {
-  const patch: SettingsUpdate = {
-    action_mode: draft.actionMode,
-    model_name: draft.modelName.trim() || null,
-    stt_model: draft.sttModel.trim() || null,
-    speech_language: draft.speechLanguage,
-  }
-  const trimmedKey = draft.apiKey.trim()
-  if (trimmedKey) {
-    patch.api_key = trimmedKey
-  }
-  return patch
+export function buildSettingsPatch(draft: { voice: true; model: string; language: SpeechLanguage } |
+  { voice: false; model: string; apiKey: string }): SettingsUpdate {
+  const id = draft.model.trim() || null
+  if (draft.voice) return { stt_model: id, speech_language: draft.language }
+  const key = draft.apiKey.trim()
+  return key ? { model_name: id, api_key: key } : { model_name: id }
 }

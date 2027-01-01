@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import type { ReactNode, RefObject } from 'react'
 import type { TaskList } from './api'
 import { getListIcon, Icon, type IconName } from './icons'
 import type { NavView, computeSidebarCounts } from './taskViews'
@@ -39,28 +39,31 @@ export function TopBar({ children, collapsed, toggle }: {
   )
 }
 
+const settingsTabs = [
+  ['General', 'settings'], ['Appearance', 'appearance'], ['Voice', 'mic'], ['AI', 'key'],
+] as const
+export type SettingsTab = typeof settingsTabs[number][0]
+export type Page = 'Tasks' | 'Calendar' | SettingsTab
+
 export function TaskNavigation({
-  lists,
-  counts,
-  busy,
-  view,
-  selectView,
-  defaultView,
-  onOpenSettings,
+  lists, counts, busy, view, selectView, page, navigate, settingsTrigger, calendarList, filterCalendar,
 }: {
   lists: TaskList[]
   counts: ReturnType<typeof computeSidebarCounts>
   busy: boolean
   view: NavView
   selectView: (next: NavView) => void
-  defaultView: NavView
-  onOpenSettings: (trigger: HTMLButtonElement) => void
+  page: Page
+  navigate: (next: Page) => void
+  settingsTrigger: RefObject<HTMLButtonElement | null>
+  calendarList: number | null
+  filterCalendar: (id: number | null) => void
 }) {
-  function item(target: NavView, icon: IconName, label: string, count?: number) {
+  const section = page === 'Tasks' || page === 'Calendar' ? page : 'Settings'
+  function item(label: string, icon: IconName, active: boolean, select: () => void, count?: number, key = label) {
     return (
-      <button key={target} type="button" className="nav-item"
-        aria-current={view === target ? 'page' : undefined}
-        disabled={busy} onClick={() => selectView(target)}>
+      <button key={key} type="button" className="nav-item" aria-current={active ? 'page' : undefined}
+        disabled={busy} onClick={select}>
         <Icon name={icon} />
         <span className="nav-label">{label}</span>
         {count !== undefined && <span className="nav-count">{count}</span>}
@@ -69,50 +72,46 @@ export function TaskNavigation({
   }
 
   return (
-    <>
-      <div className="icon-rail">
-        <button type="button" aria-label="Tasks" aria-current="page"
-          disabled={busy} onClick={() => selectView(defaultView)}>
-          <Icon name="tasks" size={23} />
-        </button>
-        <Inactive icon="calendar" label="Calendar" />
-        <button
-          type="button"
-          aria-label="Settings"
-          aria-haspopup="dialog"
-          title="Settings"
-          disabled={busy}
-          onClick={event => onOpenSettings(event.currentTarget)}
-        >
-          <Icon name="settings" size={20} />
-        </button>
-      </div>
-      <nav id="sidebar" aria-label="Task views">
-        <div className="sidebar-title">
-          <button type="button" aria-label="All tasks" title="All tasks" disabled={busy}
-            aria-current={view === 'all' ? 'page' : undefined} onClick={() => selectView('all')}>
-            Tasks
+    <div className="navigation">
+      <nav className="icon-rail" aria-label="Sections">
+        {(['Tasks', 'Calendar', 'Settings'] as const).map(label => (
+          <button key={label} ref={label === 'Settings' ? settingsTrigger : undefined} type="button" aria-label={label} title={label}
+            aria-current={section === label ? 'page' : undefined} disabled={busy}
+            onClick={() => navigate(label === 'Settings' ? 'General' : label)}>
+            <Icon name={label === 'Settings' ? 'settings' : label === 'Tasks' ? 'tasks' : 'calendar'}
+              size={label === 'Settings' ? 20 : 23} />
           </button>
-          <Inactive icon="plus" label="Add list" />
-        </div>
-        {lists.length > 0 && <div className="sidebar-section-label">My lists</div>}
-        {lists.map(list => item(`list:${list.id}`, getListIcon(list.name), list.name, counts.byList[list.id] ?? 0))}
-        <div className="sidebar-bottom">
-          {item('completed', 'checkCircle', 'Completed')}
-          {item('trash', 'trash', 'Trash')}
-          <button
-            type="button"
-            className="nav-item mobile-settings-item"
-            aria-label="Settings"
-            title="Settings"
-            aria-haspopup="dialog"
-            disabled={busy}
-            onClick={event => onOpenSettings(event.currentTarget)}
-          >
-            <Icon name="settings" size={18} />
-          </button>
-        </div>
+        ))}
       </nav>
-    </>
+      <nav id="sidebar" aria-label={section + ' views'}>
+        {section === 'Tasks' ? (
+          <>
+            <div className="sidebar-title">
+              <button type="button" aria-label="All tasks" title="All tasks" disabled={busy}
+                aria-current={view === 'all' ? 'page' : undefined} onClick={() => selectView('all')}>Tasks</button>
+              <Inactive icon="plus" label="Add list" />
+            </div>
+            {lists.length > 0 && <div className="sidebar-section-label">My lists</div>}
+            {lists.map(list => item(list.name, getListIcon(list.name), view === `list:${list.id}`,
+              () => selectView(`list:${list.id}`), counts.byList[list.id] ?? 0, String(list.id)))}
+            <div className="sidebar-bottom">
+              {item('Completed', 'checkCircle', view === 'completed', () => selectView('completed'))}
+              {item('Trash', 'trash', view === 'trash', () => selectView('trash'))}
+            </div>
+          </>
+        ) : (
+          <>
+            <h2 className="sidebar-title">{section}</h2>
+            {page === 'Calendar' ? (
+              <>
+                {item('All tasks', 'calendar', calendarList === null, () => filterCalendar(null))}
+                {lists.map(list => item(list.name, getListIcon(list.name), calendarList === list.id,
+                  () => filterCalendar(list.id), undefined, String(list.id)))}
+              </>
+            ) : settingsTabs.map(([tab, icon]) => item(tab, icon, page === tab, () => navigate(tab)))}
+          </>
+        )}
+      </nav>
+    </div>
   )
 }
