@@ -219,6 +219,21 @@ async function responseBody(
   return result
 }
 
+export async function createList(
+  name: string,
+  timeoutMs = DEFAULT_TIMEOUT_MS,
+): Promise<TaskList> {
+  const result = await requestJson('/api/lists', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name }),
+  }, timeoutMs)
+  if (!isPositiveInt(result.id) || !isNonEmptyString(result.name)) {
+    throw new TypeError('Unconfirmed list response.')
+  }
+  return { id: result.id, name: result.name }
+}
+
 export async function createTask(
   listId: number,
   fields: Fields,

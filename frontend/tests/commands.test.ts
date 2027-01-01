@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { afterEach, it } from 'node:test'
-import { applyTaskAction, createTask, resolveDelete, sendCommand, fileSelectionError, sendFileCommand } from '../src/api.ts'
+import { applyTaskAction, createList, createTask, resolveDelete, sendCommand, fileSelectionError, sendFileCommand } from '../src/api.ts'
 
 const originalFetch = globalThis.fetch
 const originalFileReader = globalThis.FileReader
@@ -292,4 +292,33 @@ it('accepts only individual bounded attachments and never posts a rejected selec
     await assert.rejects(sendFileCommand(1, 'Create a task', files as File[]))
   }
   assert.equal(sent, false)
+})
+
+it('creates a list via POST /api/lists, rejects malformed responses, and surfaces duplicate conflicts without retrying', async () => {
+  globalThis.fetch = async (url, init) => {
+    assert.equal(url, '/api/lists')
+    assert.equal(init?.method, 'POST')
+    assert.deepEqual(JSON.parse(String(init?.body)), { name: 'Work' })
+    return Response.json({ id: 2, name: 'Work' })
+  }
+  assert.deepEqual(await createList('Work'), { id: 2, name: 'Work' })
+
+  let conflictCalls = 0
+  globalThis.fetch = async () => {
+    conflictCalls += 1
+    return Response.json({ code: 'conflict', message: 'A list with this name already exists.' }, { status: 409 })
+  }
+  await assert.rejects(createList('Work'), /already exists/)
+  assert.equal(conflictCalls, 1)
+
+  for (const bad of [{ id: 0, name: 'Work' }, { id: '2', name: 'Work' }, { id: 2, name: '   ' }, {}]) {
+    globalThis.fetch = async () => Response.json(bad)
+    await assert.rejects(createList('Work'), TypeError)
+  }
+
+  const stall = { requests: 0, aborted: false }
+  globalThis.fetch = stalledBodyFetch(200, stall)
+  await assert.rejects(createList('Work', 20), { name: 'TypeError', message: 'Request timed out.' })
+  assert.equal(stall.aborted, true)
+  assert.equal(stall.requests, 1)
 })

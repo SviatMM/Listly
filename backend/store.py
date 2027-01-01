@@ -2,6 +2,7 @@ import sqlite3
 from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
+import unicodedata
 
 
 @contextmanager
@@ -46,6 +47,19 @@ def read_snapshot(path: Path, mode: str = "mock") -> dict:
             "lists": [dict(row) for row in db.execute("SELECT * FROM lists ORDER BY id")],
             "todos": [dict(row) for row in db.execute("SELECT * FROM todos ORDER BY id DESC")],
         }
+
+
+def create_list(path: Path, name: str) -> dict | None:
+    """Create a new list atomically unless a case-insensitive duplicate already exists."""
+    normalized = unicodedata.normalize("NFC", name)
+    target = normalized.casefold()
+    with connection(path) as db:
+        db.execute("BEGIN IMMEDIATE")
+        rows = db.execute("SELECT name FROM lists").fetchall()
+        if any(unicodedata.normalize("NFC", row["name"]).casefold() == target for row in rows):
+            return None
+        cursor = db.execute("INSERT INTO lists (name) VALUES (?)", (normalized,))
+        return {"id": cursor.lastrowid, "name": normalized}
 
 
 def create_todo(

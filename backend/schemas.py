@@ -1,10 +1,12 @@
 from datetime import date
 import re
 from typing import Any, Literal, Self
+import unicodedata
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 MAX_TITLE_LENGTH = 500
+MAX_LIST_NAME_LENGTH = 80
 MAX_DESCRIPTION_LENGTH = 4000
 MAX_COMMAND_LENGTH = 500
 MAX_CLARIFY_QUESTION = 160
@@ -91,6 +93,26 @@ class CreateTodo(CreateProposal):
         elif self.due_time:
             raise ValueError("Choose a date before setting a time.")
         return self
+
+
+class CreateListRequest(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+
+    name: str = Field(max_length=MAX_LIST_NAME_LENGTH)
+
+    @field_validator("name")
+    @classmethod
+    def validate_name(cls, value: str) -> str:
+        if (
+            _has_surrogate(value)
+            or _FORBIDDEN_CMD_CHARS.search(value)
+            or any(ch in value for ch in ("\r", "\n", "\x85", "\u2028", "\u2029"))
+        ):
+            raise ValueError("Enter a valid list name.")
+        cleaned = unicodedata.normalize("NFC", " ".join(value.split())).strip()
+        if not cleaned or len(cleaned) > MAX_LIST_NAME_LENGTH:
+            raise ValueError("Enter a list name.")
+        return cleaned
 
 
 class CreateRequest(BaseModel):

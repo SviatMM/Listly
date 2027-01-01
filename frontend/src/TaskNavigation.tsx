@@ -50,7 +50,8 @@ export type SettingsTab = typeof settingsTabs[number][0]
 export type Page = 'Tasks' | 'Calendar' | SettingsTab
 
 export function TaskNavigation({
-  lists, counts, busy, view, selectView, page, navigate, settingsTrigger, calendarList, filterCalendar, lang = 'en',
+  lists, counts, busy, view, selectView, page, navigate, settingsTrigger, addListTrigger, onOpenAddList,
+  calendarList, filterCalendar, lang = 'en',
 }: {
   lists: TaskList[]
   counts: SidebarCounts
@@ -60,6 +61,8 @@ export function TaskNavigation({
   page: Page
   navigate: (next: Page) => void
   settingsTrigger: RefObject<HTMLButtonElement | null>
+  addListTrigger: RefObject<HTMLButtonElement | null>
+  onOpenAddList: () => void
   calendarList: number | null
   filterCalendar: (id: number | null) => void
   lang?: InterfaceLanguage
@@ -105,7 +108,17 @@ export function TaskNavigation({
                 <span className="desktop-label">{t.tasks}</span>
                 <span className="mobile-label">{t.all}</span>
               </button>
-              <Inactive icon="plus" label={t.addList} title={t.unavailableSuffix(t.addList)} />
+              <button
+                ref={addListTrigger}
+                type="button"
+                className="add-list-button"
+                aria-label={t.addList}
+                title={t.addList}
+                disabled={busy}
+                onClick={onOpenAddList}
+              >
+                <Icon name="plus" size={20} />
+              </button>
             </div>
             {lists.length > 0 && <div className="sidebar-section-label">{t.myLists}</div>}
             {lists.map(list => item(list.name, getListIcon(list.name), view === `list:${list.id}`,

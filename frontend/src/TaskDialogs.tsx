@@ -224,3 +224,84 @@ export function DeleteConfirmDialog({
     </dialog>
   )
 }
+
+export function CreateListDialog({
+  dialogRef,
+  nameRef,
+  name,
+  saving,
+  error,
+  lang = 'en',
+  onNameChange,
+  onSubmit,
+  onClose,
+  onNativeClose,
+}: {
+  dialogRef: RefObject<HTMLDialogElement | null>
+  nameRef: RefObject<HTMLInputElement | null>
+  name: string
+  saving: boolean
+  error: string
+  lang?: InterfaceLanguage
+  onNameChange: (value: string) => void
+  onSubmit: (event: FormEvent<HTMLFormElement>) => void
+  onClose: () => void
+  onNativeClose: ReactEventHandler<HTMLDialogElement>
+}) {
+  const t = getMessages(lang).dialog
+  return (
+    <dialog
+      ref={dialogRef}
+      className="app-dialog list-dialog"
+      aria-labelledby="create-list-heading"
+      onCancel={event => {
+        if (saving) event.preventDefault()
+      }}
+      onClose={onNativeClose}
+    >
+      <form onSubmit={onSubmit} noValidate>
+        <div className="dialog-header">
+          <h2 id="create-list-heading">{t.newList}</h2>
+          <button
+            type="button"
+            className="dialog-close"
+            aria-label={t.close}
+            disabled={saving}
+            onClick={onClose}
+          >
+            <Icon name="close" size={16} />
+          </button>
+        </div>
+        <fieldset className="dialog-fieldset" disabled={saving}>
+          <div className="dialog-body">
+            <input
+              ref={nameRef}
+              className="task-input-title"
+              name="name"
+              maxLength={80}
+              autoComplete="off"
+              aria-label={t.listNameAria}
+              placeholder={t.listNamePlaceholder}
+              value={name}
+              onChange={event => onNameChange(event.target.value)}
+              required
+            />
+            {error && (
+              <div role="alert" className="dialog-error">
+                {error}
+              </div>
+            )}
+          </div>
+          <div className="dialog-footer">
+            <button type="button" className="secondary-button" disabled={saving} onClick={onClose}>
+              {t.cancel}
+            </button>
+            <button type="submit" className="primary-button" disabled={saving}>
+              {saving ? t.saving : t.createList}
+            </button>
+          </div>
+        </fieldset>
+      </form>
+    </dialog>
+  )
+}

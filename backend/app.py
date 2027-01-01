@@ -26,6 +26,7 @@ from .providers import (
 from .schemas import (
     CommandRequest,
     ConfirmationRequest,
+    CreateListRequest,
     CreateRequest,
     MAX_COMMAND_LENGTH,
     SelectionRequest,
@@ -119,6 +120,8 @@ def create_app(
             return error(422, "invalid_request", "Enter one command (up to 500 characters) and a valid list.")
         if request.url.path == "/api/confirmations":
             return error(422, "invalid_request", "Invalid confirmation. Request a new preview.")
+        if request.url.path == "/api/lists":
+            return error(422, "invalid_request", "Enter a single-line list name (up to 80 characters).")
         if request.url.path == "/api/settings":
             return error(
                 422,
@@ -145,6 +148,14 @@ def create_app(
     def tasks():
         cfg = runtime.snapshot()
         return store.read_snapshot(path, mode=cfg.action_mode)
+
+    @app.post("/api/lists")
+    def create_list(body: CreateListRequest, request: Request):
+        _check_local_origin(request)
+        created = store.create_list(path, body.name)
+        if created is None:
+            raise ActionError(409, "conflict", "A list with this name already exists.")
+        return created
 
     @app.get("/api/settings")
     def get_settings(request: Request):

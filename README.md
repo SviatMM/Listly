@@ -50,7 +50,7 @@ Instructions приймають до 500 символів. Save зберігає
 
 Прийнята [v0.1.0](https://github.com/SviatMM/voice-todo-assistant/tree/v0.1.0) містить створення та перегляд. У прийнятій [v0.2.0](https://github.com/SviatMM/voice-todo-assistant/tree/v0.2.0) інтегровано завершення й переміщення до Trash з #2 та частину інтерфейсу #5.
 
-Працюють ручна форма, вибір наявного списку, дати й часу, My List, Completed і Trash. У Demo мікрофон пояснює обмеження без запису. Live вмикається явно в General. Задачі зберігаються в SQLite. У v0.4.0 додано кнопку Dictate в острівці, `POST /api/transcribe` і конфігурований адаптер live LLM/STT. У `feat/5-ux-and-settings` додано Calendar і розділи Settings для ключа (server-only), моделей, мови й перемикання Demo/Live. Вимкнені елементи Search, More, Filter і Add list не виконують дій.
+Працюють ручна форма, створення нових списків (`+ Add list` / `POST /api/lists`), вибір наявного списку, дати й часу, My List, Completed і Trash. У Demo мікрофон пояснює обмеження без запису. Live вмикається явно в General. Задачі зберігаються в SQLite. У v0.4.0 додано кнопку Dictate в острівці, `POST /api/transcribe` і конфігурований адаптер live LLM/STT. У `feat/5-ux-and-settings` додано Calendar і розділи Settings для ключа (server-only), моделей, мови й перемикання Demo/Live. Вимкнені елементи Search, More і Filter не виконують дій.
 
 ### Як читати список
 

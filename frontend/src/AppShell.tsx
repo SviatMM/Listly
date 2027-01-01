@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactEventHandler } from 'react'
 import {
   applyTaskAction,
+  createList,
   createTask,
   readSettings,
   readTasks,
@@ -28,7 +29,7 @@ import { TaskWorkspaceBody, TaskWorkspaceHeader } from './TaskWorkspace'
 import { timeError } from './timeInput'
 import { TaskNavigation, TopBar, type Page } from './TaskNavigation'
 import { Icon } from './icons'
-import { CreateTaskDialog, DeleteConfirmDialog, type TaskDraft } from './TaskDialogs'
+import { CreateListDialog, CreateTaskDialog, DeleteConfirmDialog, type TaskDraft } from './TaskDialogs'
 import { useVoiceDictation } from './useVoiceDictation'
 import {
   computeSidebarCounts,
@@ -84,6 +85,8 @@ export function AppShell() {
   const [feedback, setFeedback] = useState<{ text: string; error: boolean }>()
   const [error, setError] = useState('')
   const [formError, setFormError] = useState('')
+  const [listName, setListName] = useState('')
+  const [listError, setListError] = useState('')
   const [recent, setRecent] = useState<number>()
   const [collapsed, setCollapsed] = useState(false)
   const [view, setView] = useState<NavView>('all')
@@ -116,14 +119,17 @@ export function AppShell() {
   const deleteTrigger = useRef<HTMLButtonElement | null>(null)
   const completeTrigger = useRef<HTMLInputElement | null>(null)
   const addTaskButton = useRef<HTMLButtonElement>(null)
+  const addListTrigger = useRef<HTMLButtonElement>(null)
   const headingRef = useRef<HTMLHeadingElement>(null)
   const workspace = useRef<HTMLElement>(null)
-  const pendingFocus = useRef<'delete' | 'form' | 'complete' | 'command' | null>(null)
+  const pendingFocus = useRef<'delete' | 'form' | 'complete' | 'command' | 'list' | 'heading' | null>(null)
   const pendingCreation = useRef<number | null>(null)
   const commandDeletePending = useRef(false)
   const cancelButton = useRef<HTMLButtonElement>(null)
   const formDialog = useRef<HTMLDialogElement>(null)
   const titleRef = useRef<HTMLInputElement>(null)
+  const listDialog = useRef<HTMLDialogElement>(null)
+  const listNameRef = useRef<HTMLInputElement>(null)
   const settingsTrigger = useRef<HTMLButtonElement>(null)
   const [previousPage, setPreviousPage] = useState<'Tasks' | 'Calendar'>('Tasks')
   const [pendingClarify, setPendingClarify] = useState<PendingClarify | null>(null)
@@ -166,6 +172,7 @@ export function AppShell() {
         commandInput.current &&
         !commandInput.current.hidden &&
         !formDialog.current?.open &&
+        !listDialog.current?.open &&
         !confirmDialog.current?.open
       ) {
         pendingFocus.current = null
@@ -198,7 +205,7 @@ export function AppShell() {
     commandRef,
     hasPendingClarify: Boolean(pendingClarify),
     hasPendingDelete: Boolean(pendingDelete),
-    isDialogOpen: () => Boolean(formDialog.current?.open || confirmDialog.current?.open),
+    isDialogOpen: () => Boolean(formDialog.current?.open || listDialog.current?.open || confirmDialog.current?.open),
     onStartClearNotice: clearNotice,
     onHint: hint,
     onTranscript: (combined, readyMessage) => {
@@ -225,7 +232,9 @@ export function AppShell() {
   }
 
   async function refresh(
-    expected?: { id: number; listId: number; state: 'open' | 'done' | 'trash' },
+    expected?:
+      | { id: number; listId: number; state: 'open' | 'done' | 'trash' }
+      | { listId: number; listName: string },
   ): Promise<boolean> {
     return runLatestRefresh({
       guard: refreshGuard.current,
@@ -251,15 +260,25 @@ export function AppShell() {
           setDraft(makeEmptyDraft(getDefaultListId(snapshot.lists), ''))
         }
         if (expected) {
-          const task = snapshot.todos.find(item => item.id === expected.id)
-          const verified =
-            task?.list_id === expected.listId &&
-            (expected.state === 'trash'
-              ? task.deleted_at !== null
-              : task.deleted_at === null && task.status === expected.state)
-          if (!verified) {
-            setError(m.status.snapshotMismatch)
-            return false
+          if ('listName' in expected) {
+            const verified = snapshot.lists.some(
+              item => item.id === expected.listId && item.name === expected.listName,
+            )
+            if (!verified) {
+              setError(m.status.snapshotMismatch)
+              return false
+            }
+          } else {
+            const task = snapshot.todos.find(item => item.id === expected.id)
+            const verified =
+              task?.list_id === expected.listId &&
+              (expected.state === 'trash'
+                ? task.deleted_at !== null
+                : task.deleted_at === null && task.status === expected.state)
+            if (!verified) {
+              setError(m.status.snapshotMismatch)
+              return false
+            }
           }
         }
         return true
@@ -343,6 +362,7 @@ export function AppShell() {
       pendingDelete ||
       voice.voiceState !== 'idle' ||
       formDialog.current?.open ||
+      listDialog.current?.open ||
       confirmDialog.current?.open
     ) {
       return
@@ -365,7 +385,13 @@ export function AppShell() {
         ? deleteTrigger.current
         : target === 'complete'
           ? completeTrigger.current
-          : target === 'command' ? commandInput.current : addTaskButton.current
+          : target === 'command'
+            ? commandInput.current
+            : target === 'list'
+              ? addListTrigger.current
+              : target === 'heading'
+                ? headingRef.current
+                : addTaskButton.current
     deleteTrigger.current = null
     completeTrigger.current = null
     restoreFocus(trigger, headingRef.current)
@@ -440,6 +466,84 @@ export function AppShell() {
     formDialog.current.showModal()
     titleRef.current?.focus()
   }, [reviewTitle])
+
+  function openListForm() {
+    if (busy || pendingDelete) return
+    if (voice.voiceState !== 'idle') voice.cancelVoice(true)
+    clearNotice()
+    if (!listDialog.current) return
+    setListName('')
+    setListError('')
+    listDialog.current.returnValue = ''
+    listDialog.current.showModal()
+    listNameRef.current?.focus()
+  }
+
+  function closeListForm() {
+    if (saving) return
+    listDialog.current?.close('')
+  }
+
+  const handleListNativeClose: ReactEventHandler<HTMLDialogElement> = event => {
+    const created = event.currentTarget.returnValue === 'created'
+    setListName('')
+    setListError('')
+    if (saving || loading) {
+      pendingFocus.current = created ? 'heading' : 'list'
+    } else {
+      restoreFocus(created ? headingRef.current : addListTrigger.current, headingRef.current)
+    }
+  }
+
+  async function submitList(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (saving) return
+    const cleaned = listName.replace(/\s+/g, ' ').trim()
+    if (!cleaned) {
+      setListError(m.dialog.enterListName)
+      listNameRef.current?.focus()
+      return
+    }
+    if (Array.from(cleaned).length > 80) {
+      setListError(m.dialog.listNameTooLong)
+      listNameRef.current?.focus()
+      return
+    }
+    const normalized = cleaned.normalize('NFC').toLocaleLowerCase()
+    if (lists.some(item => item.name.normalize('NFC').toLocaleLowerCase() === normalized)) {
+      setListError(m.dialog.duplicateListName)
+      listNameRef.current?.focus()
+      return
+    }
+    setSaving(true)
+    setListError('')
+    try {
+      const created = await createList(cleaned)
+      const verified = await refresh({ listId: created.id, listName: created.name })
+      pendingFocus.current = 'heading'
+      listDialog.current?.close('created')
+      if (verified) {
+        setPage('Tasks')
+        setView(`list:${created.id}`)
+        setCompletion(m.status.listCreated)
+      }
+    } catch (err) {
+      if (err instanceof TypeError || err instanceof SyntaxError) {
+        pendingFocus.current = 'list'
+        listDialog.current?.close('')
+        await refresh()
+        setError(m.dialog.listSaveUncertain)
+      } else {
+        const message = err instanceof Error && err.message === 'A list with this name already exists.'
+          ? m.dialog.duplicateListName
+          : localizeClientError(err, m.dialog.couldNotCreateList, lang)
+        setListError(message)
+        listNameRef.current?.focus()
+      }
+    } finally {
+      setSaving(false)
+    }
+  }
 
   function openForm() {
     if (voice.voiceState !== 'idle') voice.cancelVoice(true)
@@ -856,6 +960,7 @@ export function AppShell() {
         event.key !== 'Escape' ||
         event.defaultPrevented ||
         formDialog.current?.open ||
+        listDialog.current?.open ||
         confirmDialog.current?.open
       ) {
         return
@@ -957,6 +1062,7 @@ export function AppShell() {
       <div className="shell-body">
         <TaskNavigation lists={lists} counts={counts} busy={busy} view={view}
           selectView={selectView} page={page} navigate={navigate} settingsTrigger={settingsTrigger}
+          addListTrigger={addListTrigger} onOpenAddList={openListForm}
           calendarList={calendarTarget?.id ?? null} lang={lang} filterCalendar={id => {
             if (voice.voiceState !== 'idle') voice.cancelVoice(true)
             voice.clearCapturedListId()
@@ -1041,6 +1147,22 @@ export function AppShell() {
         onSubmit={submit}
         onClose={closeForm}
         onNativeClose={handleFormNativeClose}
+      />
+
+      <CreateListDialog
+        dialogRef={listDialog}
+        nameRef={listNameRef}
+        name={listName}
+        saving={saving}
+        error={listError}
+        lang={lang}
+        onNameChange={value => {
+          setListName(value)
+          if (listError) setListError('')
+        }}
+        onSubmit={submitList}
+        onClose={closeListForm}
+        onNativeClose={handleListNativeClose}
       />
 
       <DeleteConfirmDialog
