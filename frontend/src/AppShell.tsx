@@ -8,7 +8,6 @@ import {
   sendCommand,
   fileSelectionError,
   sendFileCommand,
-  transcribeAudio,
   updateSettings,
   type Clarification,
   type Candidate,
@@ -25,20 +24,12 @@ import { readPreferences, savePreferences, type Preferences } from './preference
 import { getMessages } from './i18n.ts'
 import { Attachments } from './Attachments'
 import { TaskIsland } from './TaskIsland'
-import { TaskRow } from './TaskRow'
+import { TaskWorkspaceBody, TaskWorkspaceHeader } from './TaskWorkspace'
 import { timeError } from './timeInput'
 import { TaskNavigation, TopBar, type Page } from './TaskNavigation'
-import { Icon, type IconName } from './icons'
+import { Icon } from './icons'
 import { CreateTaskDialog, DeleteConfirmDialog, type TaskDraft } from './TaskDialogs'
-import {
-  MAX_AUDIO_BYTES,
-  MAX_RECORDING_SECONDS,
-  describeMicError,
-  isVoiceSupported,
-  appendTranscript,
-  pickAudioMimeType,
-  type VoiceState,
-} from './voice'
+import { useVoiceDictation } from './useVoiceDictation'
 import {
   computeSidebarCounts,
   describeCandidate,
@@ -85,21 +76,6 @@ function makeEmptyDraft(listId: number, dueDate: string): TaskDraft {
   }
 }
 
-function EmptyState({
-  icon,
-  title,
-}: {
-  icon: IconName
-  title: string
-}) {
-  return (
-    <div className="empty-state">
-      <div className="empty-icon"><Icon name={icon} size={22} /></div>
-      <h2>{title}</h2>
-    </div>
-  )
-}
-
 export function AppShell() {
   const [data, setData] = useState<Snapshot>()
   const [todayIso, setTodayIso] = useState(() => getLocalIsoDate())
@@ -109,11 +85,7 @@ export function AppShell() {
   const saving = savingTask || sending
   const [command, setCommand] = useState('')
   const [choices, setChoices] = useState<Clarification>()
-  const [voiceState, setVoiceState] = useState<VoiceState>('idle')
-  const [recordingSeconds, setRecordingSeconds] = useState(0)
   const commandInput = useRef<HTMLInputElement>(null)
-  const cancelVoiceButton = useRef<HTMLButtonElement>(null)
-  const stopVoiceButton = useRef<HTMLButtonElement>(null)
   const [files, setFiles] = useState<File[]>([])
   const [feedback, setFeedback] = useState<{ text: string; error: boolean }>()
   const [notice, setNotice] = useState('')
@@ -145,17 +117,9 @@ export function AppShell() {
   const initializedView = useRef(false)
   const refreshGuard = useRef(createLatestRequestGuard())
   const settingsGuard = useRef(createLatestRequestGuard())
-  const voiceGuard = useRef(createLatestRequestGuard())
-  const voiceStateRef = useRef<VoiceState>('idle')
-  const voiceActiveRef = useRef(false)
   const commandRef = useRef(command)
   commandRef.current = command
   const commandInFlightRef = useRef(false)
-  const mediaStreamRef = useRef<MediaStream | null>(null)
-  const mediaRecorderRef = useRef<MediaRecorder | null>(null)
-  const voiceAbortRef = useRef<AbortController | null>(null)
-  const voiceTimerRef = useRef<number | null>(null)
-  const voiceListIdRef = useRef<number | null>(null)
   const confirmDialog = useRef<HTMLDialogElement>(null)
   const deleteTrigger = useRef<HTMLButtonElement | null>(null)
   const completeTrigger = useRef<HTMLInputElement | null>(null)
@@ -205,45 +169,6 @@ export function AppShell() {
     setPendingClarify(null)
   }
 
-  function stopStreamTracks(stream: MediaStream | null) {
-    if (!stream) return
-    for (const track of stream.getTracks()) {
-      try {
-        track.onended = null
-        track.stop()
-      } catch {
-        // Ignore browser errors when stopping already-ended tracks.
-      }
-    }
-  }
-
-  function clearVoiceTimer() {
-    if (voiceTimerRef.current !== null) {
-      window.clearInterval(voiceTimerRef.current)
-      voiceTimerRef.current = null
-    }
-  }
-
-  function stopVoiceHardware() {
-    clearVoiceTimer()
-    const recorder = mediaRecorderRef.current
-    mediaRecorderRef.current = null
-    if (recorder) {
-      recorder.ondataavailable = null
-      recorder.onstop = null
-      recorder.onerror = null
-      if (recorder.state !== 'inactive') {
-        try {
-          recorder.stop()
-        } catch {
-          // Ignore stop errors if the recorder already stopped.
-        }
-      }
-    }
-    stopStreamTracks(mediaStreamRef.current)
-    mediaStreamRef.current = null
-  }
-
   function focusCommandLater() {
     pendingFocus.current = 'command'
     window.requestAnimationFrame(() => {
@@ -260,6 +185,40 @@ export function AppShell() {
     })
   }
 
+  const lists = data?.lists ?? []
+  const todos = data?.todos ?? []
+  const counts = computeSidebarCounts(todos, lists)
+  const defaultList = preferredList(lists)
+  const defaultTasksView: NavView = defaultList ? `list:${defaultList.id}` : 'all'
+  const activeListId = getListViewId(view)
+  const activeList = activeListId !== null ? lists.find(list => list.id === activeListId) : undefined
+  const calendarTarget = lists.find(list => list.id === calendarList)
+  const inCalendar = page === 'Calendar' || (settingsOpen && previousPage === 'Calendar')
+  const commandList = (inCalendar ? calendarTarget : activeList) ?? defaultList ?? lists[0]
+  const mode = data?.mode ?? settings?.action_mode
+  const busy = saving || loading || settingsSaving
+
+  const voice = useVoiceDictation({
+    busy,
+    mode,
+    sttReady: Boolean(settings?.stt_ready),
+    speechLanguage: settings?.speech_language,
+    commandListId: commandList?.id,
+    lang,
+    commandRef,
+    hasPendingClarify: Boolean(pendingClarify),
+    hasPendingDelete: Boolean(pendingDelete),
+    isDialogOpen: () => Boolean(formDialog.current?.open || confirmDialog.current?.open),
+    onStartClearNotice: clearNotice,
+    onHint: hint,
+    onTranscript: (combined, readyMessage) => {
+      setCommand(combined)
+      setCompletion(readyMessage)
+      setNoticeAction(null)
+    },
+    onFocusCommand: focusCommandLater,
+  })
+
   useLayoutEffect(() => {
     document.documentElement.dataset.theme = preferences.theme
     document.documentElement.dataset.preset = preferences.preset
@@ -267,29 +226,9 @@ export function AppShell() {
     document.title = getMessages(preferences.language).appTitle
   }, [preferences.theme, preferences.preset, preferences.language])
 
-  function setVoicePhase(next: VoiceState) {
-    voiceStateRef.current = next
-    setVoiceState(next)
-  }
-
-  function cancelVoice(silent = false) {
-    const previousState = voiceStateRef.current
-    voiceActiveRef.current = false
-    voiceGuard.current.start()
-    voiceListIdRef.current = null
-    voiceAbortRef.current?.abort()
-    voiceAbortRef.current = null
-    stopVoiceHardware()
-    setVoicePhase('idle')
-    setRecordingSeconds(0)
-    if (!silent && previousState !== 'idle') {
-      focusCommandLater()
-    }
-  }
-
   function selectView(nextView: NavView, highlightId?: number) {
-    if (voiceState !== 'idle') cancelVoice(true)
-    else voiceListIdRef.current = null
+    if (voice.voiceState !== 'idle') voice.cancelVoice(true)
+    else voice.clearCapturedListId()
     setPage('Tasks')
     setView(nextView)
     clearNotice()
@@ -366,18 +305,6 @@ export function AppShell() {
   useEffect(() => {
     void refresh()
     void loadServerSettings(false)
-    const cleanup = () => {
-      voiceActiveRef.current = false
-      voiceGuard.current.start()
-      voiceAbortRef.current?.abort()
-      voiceAbortRef.current = null
-      stopVoiceHardware()
-    }
-    window.addEventListener('pagehide', cleanup)
-    return () => {
-      window.removeEventListener('pagehide', cleanup)
-      cleanup()
-    }
   }, [])
 
   useEffect(() => {
@@ -415,32 +342,6 @@ export function AppShell() {
   }, [])
 
   useEffect(() => {
-    if (voiceState === 'recording') {
-      stopVoiceButton.current?.focus()
-    } else if (voiceState === 'requesting' || voiceState === 'transcribing') {
-      cancelVoiceButton.current?.focus()
-    }
-  }, [voiceState])
-
-  useEffect(() => {
-    if (voiceState === 'idle') return
-    function onWindowKeyDown(event: KeyboardEvent) {
-      if (
-        event.key !== 'Escape' ||
-        event.defaultPrevented ||
-        formDialog.current?.open ||
-        confirmDialog.current?.open
-      ) {
-        return
-      }
-      event.preventDefault()
-      cancelVoice()
-    }
-    window.addEventListener('keydown', onWindowKeyDown)
-    return () => window.removeEventListener('keydown', onWindowKeyDown)
-  }, [voiceState])
-
-  useEffect(() => {
     if (!pendingDelete || !confirmDialog.current) return
     confirmDialog.current.showModal()
     cancelButton.current?.focus()
@@ -451,7 +352,7 @@ export function AppShell() {
       saving ||
       loading ||
       pendingDelete ||
-      voiceState !== 'idle' ||
+      voice.voiceState !== 'idle' ||
       formDialog.current?.open ||
       confirmDialog.current?.open
     ) {
@@ -479,12 +380,12 @@ export function AppShell() {
     deleteTrigger.current = null
     completeTrigger.current = null
     restoreFocus(trigger, statusActionRef.current ?? headingRef.current)
-  }, [pendingDelete, saving, loading, view, voiceState])
+  }, [pendingDelete, saving, loading, view, voice.voiceState])
 
   function navigate(next: Page) {
     if (busy || pendingDelete) return
-    if (voiceState !== 'idle') cancelVoice(true)
-    voiceListIdRef.current = null
+    if (voice.voiceState !== 'idle') voice.cancelVoice(true)
+    voice.clearCapturedListId()
     clearNotice()
     setSettingsError('')
     setSettingsNotice('')
@@ -552,7 +453,7 @@ export function AppShell() {
   }, [reviewTitle])
 
   function openForm() {
-    if (voiceState !== 'idle') cancelVoice(true)
+    if (voice.voiceState !== 'idle') voice.cancelVoice(true)
     clearNotice()
     if (!formDialog.current) return
     const currentLists = data?.lists ?? []
@@ -698,235 +599,21 @@ export function AppShell() {
   }
 
   function islandError(message: string) {
-    // A local microphone error must not discard the question being answered.
+    // A local error must not discard the question being answered.
     hint(message, true, true)
   }
 
-  async function startVoice() {
-    if (busy || voiceActiveRef.current || voiceState !== 'idle' || !commandList || pendingDelete) return
-    if (!pendingClarify) clearNotice()
-    if (mode === 'mock') {
-      hint(m.status.dictationOffDemo)
-      return
-    }
-    if (mode !== 'live' || !settings?.stt_ready) {
-      hint(m.status.configureStt)
-      return
-    }
-    if (!isVoiceSupported()) {
-      islandError(m.status.voiceUnsupported)
-      focusCommandLater()
-      return
-    }
-
-    voiceActiveRef.current = true
-    const requestId = voiceGuard.current.start()
-    const capturedListId = commandList.id
-    voiceListIdRef.current = capturedListId
-    setVoicePhase('requesting')
-    setRecordingSeconds(0)
-
-    let stream: MediaStream
-    try {
-      stream = await navigator.mediaDevices.getUserMedia({ audio: true })
-    } catch (err) {
-      if (!voiceGuard.current.isLatest(requestId)) return
-      voiceActiveRef.current = false
-      voiceListIdRef.current = null
-      setVoicePhase('idle')
-      islandError(describeMicError(err, lang))
-      focusCommandLater()
-      return
-    }
-
-    if (!voiceGuard.current.isLatest(requestId)) {
-      stopStreamTracks(stream)
-      return
-    }
-
-    mediaStreamRef.current = stream
-    const preferredMime = pickAudioMimeType(
-      typeof MediaRecorder.isTypeSupported === 'function'
-        ? mime => MediaRecorder.isTypeSupported(mime)
-        : undefined,
-    )
-
-    let recorder: MediaRecorder
-    try {
-      recorder = preferredMime
-        ? new MediaRecorder(stream, { mimeType: preferredMime })
-        : new MediaRecorder(stream)
-    } catch (err) {
-      stopStreamTracks(stream)
-      mediaStreamRef.current = null
-      voiceActiveRef.current = false
-      voiceListIdRef.current = null
-      setVoicePhase('idle')
-      islandError(describeMicError(err, lang))
-      focusCommandLater()
-      return
-    }
-
-    const chunks: Blob[] = []
-    mediaRecorderRef.current = recorder
-
-    recorder.ondataavailable = event => {
-      if (event.data && event.data.size > 0) {
-        chunks.push(event.data)
-      }
-    }
-
-    recorder.onerror = () => {
-      if (!voiceGuard.current.isLatest(requestId)) return
-      stopVoiceHardware()
-      voiceActiveRef.current = false
-      voiceListIdRef.current = null
-      setVoicePhase('idle')
-      setRecordingSeconds(0)
-      islandError(m.status.recordingFailed)
-      focusCommandLater()
-    }
-
-    recorder.onstop = () => {
-      if (!voiceGuard.current.isLatest(requestId) || mediaRecorderRef.current !== recorder) return
-      clearVoiceTimer()
-      stopStreamTracks(mediaStreamRef.current)
-      mediaStreamRef.current = null
-      mediaRecorderRef.current = null
-
-      const blobType = recorder.mimeType || preferredMime || 'audio/webm'
-      const audioBlob = new Blob(chunks, { type: blobType })
-      setRecordingSeconds(0)
-      if (audioBlob.size === 0) {
-        voiceActiveRef.current = false
-        voiceListIdRef.current = null
-        setVoicePhase('idle')
-        islandError(m.status.noSpeech)
-        focusCommandLater()
-        return
-      }
-      if (audioBlob.size > MAX_AUDIO_BYTES) {
-        voiceActiveRef.current = false
-        voiceListIdRef.current = null
-        setVoicePhase('idle')
-        islandError(m.status.audioTooLarge)
-        focusCommandLater()
-        return
-      }
-
-      const abortController = new AbortController()
-      voiceAbortRef.current = abortController
-      setVoicePhase('transcribing')
-
-      const speechLang = settings?.speech_language && settings.speech_language !== 'auto'
-        ? settings.speech_language
-        : undefined
-
-      void (async () => {
-        try {
-          const transcript = await transcribeAudio(audioBlob, {
-            language: speechLang,
-            signal: abortController.signal,
-          })
-          if (!voiceGuard.current.isLatest(requestId)) return
-          if (!transcript.trim()) throw new Error(m.status.noSpeech)
-          const combined = appendTranscript(commandRef.current, transcript)
-          if (combined === null) throw new Error(m.status.transcriptTooLong)
-          setCommand(combined)
-          setCompletion(m.status.transcriptReady)
-          setNoticeAction(null)
-        } catch (err) {
-          if (!voiceGuard.current.isLatest(requestId)) return
-          voiceListIdRef.current = null
-          if (err instanceof DOMException && err.name === 'AbortError') return
-          islandError(
-            err instanceof TypeError && err.message === 'Request timed out.'
-              ? m.status.sttTimedOut
-              : localizeClientError(err, m.status.sttFailed, lang),
-          )
-        } finally {
-          if (voiceAbortRef.current === abortController) {
-            voiceAbortRef.current = null
-          }
-          if (voiceGuard.current.isLatest(requestId)) {
-            voiceActiveRef.current = false
-            setVoicePhase('idle')
-            focusCommandLater()
-          }
-        }
-      })()
-    }
-
-    try {
-      recorder.start()
-    } catch (err) {
-      stopVoiceHardware()
-      voiceActiveRef.current = false
-      voiceListIdRef.current = null
-      setVoicePhase('idle')
-      islandError(describeMicError(err, lang))
-      focusCommandLater()
-      return
-    }
-
-    for (const track of stream.getTracks()) {
-      const handleUnexpectedEnd = () => {
-        if (!voiceGuard.current.isLatest(requestId) || mediaRecorderRef.current !== recorder) return
-        stopVoiceHardware()
-        voiceActiveRef.current = false
-        voiceListIdRef.current = null
-        setVoicePhase('idle')
-        setRecordingSeconds(0)
-        islandError(m.status.micDisconnected)
-        focusCommandLater()
-      }
-      if (track.readyState === 'ended') {
-        handleUnexpectedEnd()
-        return
-      }
-      track.onended = handleUnexpectedEnd
-    }
-
-    setVoicePhase('recording')
-    setRecordingSeconds(0)
-    const startedAt = Date.now()
-    voiceTimerRef.current = window.setInterval(() => {
-      if (!voiceGuard.current.isLatest(requestId)) {
-        clearVoiceTimer()
-        return
-      }
-      const elapsed = Math.floor((Date.now() - startedAt) / 1000)
-      setRecordingSeconds(elapsed)
-      if (elapsed >= MAX_RECORDING_SECONDS) {
-        stopVoice()
-      }
-    }, 500)
-  }
-
-  function stopVoice() {
-    clearVoiceTimer()
-    const recorder = mediaRecorderRef.current
-    if (recorder && recorder.state === 'recording') {
-      try {
-        recorder.stop()
-      } catch {
-        cancelVoice()
-      }
-    }
-  }
-
   async function runCommand(choice?: Candidate) {
-    if (busy || commandInFlightRef.current || voiceState !== 'idle' || !commandList || pendingDelete) return
+    if (busy || commandInFlightRef.current || voice.voiceState !== 'idle' || !commandList || pendingDelete) return
     if (!command.trim() && (!files.length || pendingClarify)) return
     commandInFlightRef.current = true
-    const capturedId = voiceListIdRef.current
+    const capturedId = voice.takeCapturedListId()
     const targetList = (capturedId !== null ? lists.find(item => item.id === capturedId) : undefined) ?? commandList
     const listId = targetList.id
     const submittedText = command.trim()
     const activeClarify = !choice && mode === 'live' && pendingClarify && pendingClarify.listId === listId
       ? { previous_command: pendingClarify.previousCommand, question: pendingClarify.question }
       : undefined
-    voiceListIdRef.current = null
     setSending(true)
     clearNotice()
     setError('')
@@ -1029,7 +716,7 @@ export function AppShell() {
 
   async function complete(task: Todo, checkbox: HTMLInputElement) {
     if (saving || task.status !== 'open' || task.deleted_at) return
-    if (voiceState !== 'idle') cancelVoice(true)
+    if (voice.voiceState !== 'idle') voice.cancelVoice(true)
     completeTrigger.current = checkbox
     pendingFocus.current = 'complete'
     setSaving(true)
@@ -1050,7 +737,7 @@ export function AppShell() {
 
   async function startDelete(task: Todo, button: HTMLButtonElement) {
     if (saving || task.deleted_at) return
-    if (voiceState !== 'idle') cancelVoice(true)
+    if (voice.voiceState !== 'idle') voice.cancelVoice(true)
     commandDeletePending.current = false
     deleteTrigger.current = button
     pendingFocus.current = 'delete'
@@ -1115,18 +802,6 @@ export function AppShell() {
     }
   }
 
-  const lists = data?.lists ?? []
-  const todos = data?.todos ?? []
-  const counts = computeSidebarCounts(todos, lists)
-  const defaultList = preferredList(lists)
-  const defaultTasksView: NavView = defaultList ? `list:${defaultList.id}` : 'all'
-  const activeListId = getListViewId(view)
-  const activeList = activeListId !== null ? lists.find(list => list.id === activeListId) : undefined
-  const calendarTarget = lists.find(list => list.id === calendarList)
-  const inCalendar = page === 'Calendar' || (settingsOpen && previousPage === 'Calendar')
-  const commandList = (inCalendar ? calendarTarget : activeList) ?? defaultList ?? lists[0]
-  const mode = data?.mode ?? settings?.action_mode
-  const busy = saving || loading || settingsSaving
   const inTrash = view === 'trash'
   const pendingDeleteTask = pendingDelete ? todos.find(task => task.id === pendingDelete.id) : undefined
 
@@ -1138,24 +813,6 @@ export function AppShell() {
     : formatHeaderDate(todayIso, lang)
   const stream = page !== 'Tasks' || archive ? null : selectTaskStream(todos, view, todayIso, lang)
   const flatTasks = page === 'Tasks' && archive ? todos.filter(task => viewIncludesTask(task, view)) : null
-
-  function taskRows(tasks: Todo[]) {
-    return tasks.map(task => (
-      <TaskRow
-        key={task.id}
-        task={task}
-        list={lists.find(list => list.id === task.list_id)}
-        view={view}
-        todayIso={todayIso}
-        use24={preferences.use24}
-        busy={busy}
-        recent={recent === task.id}
-        lang={lang}
-        onComplete={complete}
-        onDelete={startDelete}
-      />
-    ))
-  }
 
   return (
     <div className={collapsed ? 'app collapsed' : 'app'} onKeyDown={event => {
@@ -1170,9 +827,9 @@ export function AppShell() {
       if (choices?.candidates.length) {
         event.preventDefault()
         cancelChoices()
-      } else if (voiceState !== 'idle') {
+      } else if (voice.voiceState !== 'idle') {
         event.preventDefault()
-        cancelVoice()
+        voice.cancelVoice()
       } else if (feedback) {
         event.preventDefault()
         clearNotice()
@@ -1184,15 +841,15 @@ export function AppShell() {
       }
     }}>
       <TopBar collapsed={collapsed} toggle={() => setCollapsed(!collapsed)} lang={lang}>
-        <TaskIsland inputRef={commandInput} cancelButtonRef={cancelVoiceButton} stopButtonRef={stopVoiceButton} text={command} listName={commandList?.name}
+        <TaskIsland inputRef={commandInput} cancelButtonRef={voice.cancelVoiceButton} stopButtonRef={voice.stopVoiceButton} text={command} listName={commandList?.name}
           busy={busy} mode={mode} sttReady={settings?.stt_ready}
-          voiceState={voiceState}
-          recordingSeconds={recordingSeconds}
+          voiceState={voice.voiceState}
+          recordingSeconds={voice.recordingSeconds}
           lang={lang}
           onEdit={text => {
             setCommand(text)
             if (!text.trim()) {
-              voiceListIdRef.current = null
+              voice.clearCapturedListId()
               if (pendingClarify && feedback?.text !== pendingClarify.question) {
                 hint(pendingClarify.question, false, true)
               }
@@ -1202,17 +859,17 @@ export function AppShell() {
           fileCount={files.length}
           clarifying={Boolean(pendingClarify)}
           sending={sending}
-          details={(files.length > 0 || (feedback && voiceState === 'idle')) ? (
+          details={(files.length > 0 || (feedback && voice.voiceState === 'idle')) ? (
             <>
               {files.length > 0 && (
-                <Attachments files={files} live={mode === 'live'} busy={busy || voiceState !== 'idle'} lang={lang}
+                <Attachments files={files} live={mode === 'live'} busy={busy || voice.voiceState !== 'idle'} lang={lang}
                   remove={index => {
                     setFiles(files.filter((_, i) => i !== index))
                     clearNotice()
                     commandInput.current?.focus()
                   }} />
               )}
-              {feedback && voiceState === 'idle' && (
+              {feedback && voice.voiceState === 'idle' && (
                 <div className="island-note" role={feedback.error ? 'alert' : 'status'}>
                   <span className="island-note-text">{feedback.text}</span>
                   <button
@@ -1257,16 +914,16 @@ export function AppShell() {
             else hint(m.status.switchLiveFiles)
           }}
           onSend={() => void runCommand()}
-          onStartVoice={() => void startVoice()}
-          onStopVoice={stopVoice}
-          onCancelVoice={() => cancelVoice()} />
+          onStartVoice={() => void voice.startVoice()}
+          onStopVoice={voice.stopVoice}
+          onCancelVoice={() => voice.cancelVoice()} />
       </TopBar>
       <div className="shell-body">
         <TaskNavigation lists={lists} counts={counts} busy={busy} view={view}
           selectView={selectView} page={page} navigate={navigate} settingsTrigger={settingsTrigger}
           calendarList={calendarTarget?.id ?? null} lang={lang} filterCalendar={id => {
-            if (voiceState !== 'idle') cancelVoice(true)
-            voiceListIdRef.current = null
+            if (voice.voiceState !== 'idle') voice.cancelVoice(true)
+            voice.clearCapturedListId()
             clearNotice()
             setCalendarList(id)
           }} />
@@ -1274,31 +931,18 @@ export function AppShell() {
         <main ref={workspace} className="workspace" data-view={page === 'Tasks' ? view : page}>
           <span className="sr-only" role="status">{loading && !sending ? m.workspace.loadingTasks : completion}</span>
           <div className="workspace-inner">
-            {page === 'Tasks' && <header className="workspace-header">
-              <div className="workspace-title-block">
-                <h1 ref={headingRef} tabIndex={-1}>
-                  {heading}
-                </h1>
-                <p className="workspace-subtitle">{subtitle}</p>
-              </div>
-              {!inTrash && (
-                <button disabled aria-label={m.workspace.filter} title={m.workspace.filterUnavailable} className="filter">
-                  <Icon name="filter" size={19} />
-                </button>
-              )}
-              {!inTrash && (
-                <button
-                  ref={addTaskButton}
-                  type="button"
-                  className="primary-button add-task-button"
-                  onClick={openForm}
-                  disabled={!lists.length || busy}
-                >
-                  <Icon name="plus" size={16} />
-                  {m.workspace.addTask}
-                </button>
-              )}
-            </header>}
+            {page === 'Tasks' && (
+              <TaskWorkspaceHeader
+                heading={heading}
+                subtitle={subtitle}
+                inTrash={inTrash}
+                canCreate={Boolean(lists.length) && !busy}
+                lang={lang}
+                headingRef={headingRef}
+                addTaskButton={addTaskButton}
+                onOpenForm={openForm}
+              />
+            )}
 
             <div className="status-bar" role="status" aria-live="polite">
               <span>{settingsOpen || feedback ? '' : notice}</span>
@@ -1336,85 +980,30 @@ export function AppShell() {
 
             {page === 'Calendar' && <Calendar todos={todos} today={todayIso} anchor={calendarWeek} setAnchor={setCalendarWeek}
               listId={calendarTarget?.id ?? null} use24={preferences.use24} lang={lang} />}
-            {settingsOpen && <Settings tab={page} settings={settings} busy={busy || voiceState !== 'idle'}
+            {settingsOpen && <Settings tab={page} settings={settings} busy={busy || voice.voiceState !== 'idle'}
               loading={settingsLoading} error={settingsError} notice={settingsNotice}
               lists={lists} defaultList={defaultList ?? lists[0]} preferences={preferences}
               onPreference={changePreference} onSave={saveServerSettings}
               onRetry={() => void loadServerSettings(true)} />}
 
-            {data && stream && (
-              <>
-                <section className="task-section dated" aria-label={m.workspace.today}>
-                  <div className="columns">
-                    <h2 className="columns-title">{m.workspace.today} <span className="section-count">{stream.today.length}</span></h2>
-                    <span className="columns-col">{m.workspace.listCol}</span>
-                    <span className="columns-col">{m.workspace.dueTimeCol}</span>
-                  </div>
-                  {stream.today.length
-                    ? <ul className="task-list">{taskRows(stream.today)}</ul>
-                    : <p className="workspace-subtitle">
-                        {stream.completedToday.length ? m.workspace.noOpenToday : m.workspace.nothingToday}
-                      </p>}
-                </section>
-
-                {stream.upcoming.map(group => (
-                  <section key={group.date} className="task-section dated future" aria-label={group.label}>
-                    <h2 className="group-header">{group.label}</h2>
-                    <ul className="task-list">{taskRows(group.tasks)}</ul>
-                  </section>
-                ))}
-
-                {stream.overdue.length > 0 && (
-                  <section className="task-section" aria-label={m.workspace.overdue}>
-                    <h2 className="group-header">{m.workspace.overdue}</h2>
-                    <ul className="task-list">{taskRows(stream.overdue)}</ul>
-                  </section>
-                )}
-                {stream.undated.length > 0 && (
-                  <section className="task-section" aria-label={m.workspace.noDueDate}>
-                    <h2 className="group-header">{m.workspace.noDueDate}</h2>
-                    <ul className="task-list">{taskRows(stream.undated)}</ul>
-                  </section>
-                )}
-                {stream.completedToday.length > 0 && (
-                  <section className="task-section dated" aria-label={m.workspace.completedTodayAria}>
-                    <button type="button" className="section-toggle group-header"
-                      aria-expanded={todayCompletedOpen} aria-controls="today-completed-list"
-                      onClick={() => setTodayCompletedOpen(prev => !prev)}>
-                      <Icon name={todayCompletedOpen ? 'chevronDown' : 'chevronRight'} size={15} />
-                      {m.workspace.completedToday}
-                      <span className="section-count">{stream.completedToday.length}</span>
-                    </button>
-                    <ul id="today-completed-list" className="task-list" hidden={!todayCompletedOpen}>
-                      {taskRows(stream.completedToday)}
-                    </ul>
-                  </section>
-                )}
-              </>
-            )}
-
-            {data && flatTasks && (
-              <section className="task-section" aria-label={heading}>
-                <div className={`columns${inTrash ? ' is-trash' : ''}`}>
-                  <div className="columns-title">
-                    <span>{heading}</span>
-                    <span className="section-count">{flatTasks.length}</span>
-                  </div>
-                  <span className="columns-col">{m.workspace.listCol}</span>
-                  <span className="columns-col">{m.workspace.dueCol}</span>
-                  {!inTrash && <span aria-hidden="true" />}
-                </div>
-                {flatTasks.length > 0 ? (
-                  <ul className="task-list">
-                    {taskRows(flatTasks)}
-                  </ul>
-                ) : (
-                  <EmptyState
-                    icon={inTrash ? 'trash' : 'checkCircle'}
-                    title={inTrash ? m.workspace.trashEmpty : m.workspace.noCompleted}
-                  />
-                )}
-              </section>
+            {data && (
+              <TaskWorkspaceBody
+                heading={heading}
+                inTrash={inTrash}
+                lists={lists}
+                view={view}
+                todayIso={todayIso}
+                use24={preferences.use24}
+                busy={busy}
+                recent={recent}
+                lang={lang}
+                stream={stream}
+                flatTasks={flatTasks}
+                todayCompletedOpen={todayCompletedOpen}
+                onToggleTodayCompleted={() => setTodayCompletedOpen(prev => !prev)}
+                onComplete={complete}
+                onDelete={startDelete}
+              />
             )}
           </div>
         </main>

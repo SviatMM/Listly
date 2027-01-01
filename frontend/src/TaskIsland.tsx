@@ -4,6 +4,7 @@ import { getMessages } from './i18n.ts'
 import { Icon } from './icons'
 import type { InterfaceLanguage } from './preferences'
 import { formatRecordingTime, type VoiceState } from './voice'
+import './island.css'
 
 export function TaskIsland({
   inputRef,

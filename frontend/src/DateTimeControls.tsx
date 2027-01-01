@@ -5,6 +5,7 @@ import { capitalize, getMessages, intlLocale } from './i18n.ts'
 import { getListIcon, Icon } from './icons'
 import type { InterfaceLanguage } from './preferences'
 import { addDaysIso, buildUtcDate, formatDisplayTime, formatShortDate, formatUtcParts, parseIsoDateParts } from './taskViews'
+import './pickers.css'
 
 const DEFAULT_TIME = '09:00'
 

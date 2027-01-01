@@ -16,14 +16,14 @@ from .actions import ActionError
 from .commands import (
     BULK_COMMAND,
     MUTATION_IMPERATIVES,
-    _has_compound_action,
-    _has_schedule_cue,
-    _is_negated_command,
-    _is_status_question,
-    _leading_intent,
-    _word_tokens,
+    has_compound_action,
+    is_negated_command,
+    is_status_question,
+    leading_intent,
     validate_task_draft,
+    word_tokens,
 )
+from .demo_schedule import has_schedule_cue
 from .providers import OpenAICommandProvider, ProviderResponseError
 from .schemas import ClarifyContext, MAX_COMMAND_LENGTH, _FORBIDDEN_CMD_CHARS, _has_surrogate, check_local_date
 
@@ -220,19 +220,19 @@ def _is_blocked_text(
     if raw_text is not None and len(raw_text.splitlines()) > 1:
         return True
     if check_leading:
-        leading, verb_idx = _leading_intent(text)
-        tokens = _word_tokens(text)
+        leading, verb_idx = leading_intent(text)
+        tokens = word_tokens(text)
         leading_verb = tokens[verb_idx] if verb_idx >= 0 else ""
         if leading in ("complete_todo", "delete_todo") and leading_verb in MUTATION_IMPERATIVES:
             return True
     return bool(
-        _is_negated_command(text)
-        or _is_status_question(text)
-        or _has_compound_action(text)
+        is_negated_command(text)
+        or is_status_question(text)
+        or has_compound_action(text)
         or BULK_COMMAND.search(text)
         or _MULTI_TASK_REQUEST.search(text)
         or re.search(r"[#№;]|://", text)
-        or (local_date is None and _has_schedule_cue(text))
+        or (local_date is None and has_schedule_cue(text))
     )
 
 
