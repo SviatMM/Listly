@@ -114,3 +114,7 @@
   .theme-options button { width: 30%; }
   .theme-preview { width: 100%; }
 }
+
+.saved-config { margin-top: 16px; }
+.saved-config p { font-size: 13px; line-height: 1.65; }
+.saved-config p:last-child { color: var(--ink-3); }

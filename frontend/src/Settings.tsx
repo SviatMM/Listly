@@ -108,7 +108,8 @@ function ModelSettings({ settings, voice, onSave }: {
   )
   const help = legacy && model === initial
     ? 'Saved model outside this list: ' + initial + '. Choose a supported model to save changes.'
-    : !model ? 'Save to clear the configured model.'
+    : !model ? savedModel ? 'Save to clear the configured model.'
+      : voice ? 'Select GPT-Transcribe and save to configure dictation.' : 'Select GPT-6 Luna and save for lower-cost commands.'
     : model === 'gpt-6-luna' ? 'Recommended for lower cost. Access depends on your OpenAI project.'
     : model === 'gpt-6.3-astra' ? 'Higher cost. Check model access and limits in your OpenAI project.'
     : 'Access and usage limits depend on your OpenAI project.'
@@ -204,7 +205,7 @@ function ModelSettings({ settings, voice, onSave }: {
           {instructionIssue && <p role="alert">{instructionIssue}</p>}
         </>
       )}
-      <p id="model-help">{help}{!savedModel && model && ' Save to apply.'}</p>
+      <p id="model-help">{help}{model !== initial && model && ' Save to apply.'}</p>
       {invalid && <p role="alert">{invalid}</p>}
       <div className="settings-actions">
         <button className="secondary-button" type="button" onClick={reset}>Reset</button>
@@ -215,10 +216,10 @@ function ModelSettings({ settings, voice, onSave }: {
 }
 
 function readiness(hasKey: boolean, model: string | null, voice = false) {
-  if (modelChoice(voice, model).legacy) return 'use a legacy model'
-  if (!hasKey && !model) return 'key and model missing'
-  if (!hasKey) return 'key missing'
-  return model ? 'configured' : 'model missing'
+  if (!hasKey && !model) return '· key and model missing'
+  if (!hasKey) return '· key missing'
+  if (!model) return '· model missing'
+  return modelChoice(voice, model).legacy ? '· legacy model' : '· ' + model + ' and key saved'
 }
 
 export function Settings({ tab, settings, busy, loading, lists, defaultList, preferences, onPreference,
@@ -256,9 +257,12 @@ export function Settings({ tab, settings, busy, loading, lists, defaultList, pre
             ) : <ModelSettings key={tab} voice={tab === 'Voice'} settings={settings} onSave={onSave} />)}
         </fieldset>
       )}
-      {settings && !loading && !demo && tab !== 'Appearance' && (
-        <p>Live · Commands {readiness(settings.has_model_api_key, settings.model_name)} ·
-          Speech {readiness(settings.has_stt_api_key, settings.stt_model, true)}</p>
+      {settings && !loading && tab === 'General' && (
+        <div className="saved-config" aria-label="Server configuration" role="group">
+          <p>Commands {readiness(settings.has_model_api_key, settings.model_name)}</p>
+          <p>Speech {readiness(settings.has_stt_api_key, settings.stt_model, true)}</p>
+          <p>Saved configuration only. API access has not been tested.</p>
+        </div>
       )}
       {!!settings?.env_overrides.length && <p>Server environment overrides apply again on restart: {settings.env_overrides.join(', ')}.</p>}
       {error && <p role="alert">{error} <button type="button" className="secondary-button" disabled={busy} onClick={onRetry}>Reload settings</button></p>}

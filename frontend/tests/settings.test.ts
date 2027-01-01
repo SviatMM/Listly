@@ -57,12 +57,13 @@ it('saves only the selected settings category, without changing Demo/Live or oth
     { model_name: null })
 })
 
-it('suggests current models only for unset settings, preserving legacy names until an explicit choice', () => {
+it('shows an unset selection until a model is chosen, preserving legacy names until an explicit choice', () => {
   const commands = modelChoice(false, null)
-  assert.equal(commands.initial, 'gpt-6-luna')
+  assert.equal(commands.initial, '')
   assert.deepEqual(commands.options.map(o => o.id), ['gpt-6-luna', 'gpt-6.1-terra', 'gpt-6.2-sol', 'gpt-6.3-astra'])
   assert.equal(modelChoice(false, 'gpt-6.2-sol').initial, 'gpt-6.2-sol')
-  assert.equal(modelChoice(true, null).initial, 'gpt-transcribe')
+  assert.equal(modelChoice(true, null).initial, '')
+  assert.equal(modelChoice(true, null).options[0].id, 'gpt-transcribe')
   for (const [voice, id] of [[true, 'whisper-1'], [true, 'gpt-4o-transcribe'], [false, 'older-model']] as const) {
     const choice = modelChoice(voice, id)
     assert.equal(choice.initial, id)

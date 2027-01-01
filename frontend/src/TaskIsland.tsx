@@ -118,6 +118,7 @@ export function TaskIsland({
               type="button"
               disabled={busy || !listName}
               aria-label="Dictate command"
+              aria-disabled={mode !== 'live' || !sttReady}
               title={dictateTitle}
               onClick={onStartVoice}
             >
@@ -128,7 +129,6 @@ export function TaskIsland({
       )}
 
       {mode === 'mock' && <span className="demo-badge">Demo</span>}
-      {mode === 'live' && <span className="demo-badge is-live">Live</span>}
     </form>
   )
 }

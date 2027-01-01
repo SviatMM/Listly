@@ -105,6 +105,7 @@ export function AppShell() {
   const commandInput = useRef<HTMLInputElement>(null)
   const cancelVoiceButton = useRef<HTMLButtonElement>(null)
   const stopVoiceButton = useRef<HTMLButtonElement>(null)
+  const [feedback, setFeedback] = useState<{ text: string; error: boolean }>()
   const [notice, setNotice] = useState('')
   const [noticeAction, setNoticeAction] = useState<NoticeAction | null>(null)
   const [error, setError] = useState('')
@@ -174,7 +175,12 @@ export function AppShell() {
     setFormError('')
   }
 
+  function hint(text: string, error = false) {
+    setFeedback(text ? { text, error } : undefined)
+  }
+
   function clearNotice() {
+    setFeedback(undefined)
     setNotice('')
     setCompletion('')
     setNoticeAction(null)
@@ -248,7 +254,7 @@ export function AppShell() {
     setRecordingSeconds(0)
     if (!silent && previousState !== 'idle') {
       setError('')
-      setNotice(previousState === 'transcribing' ? 'Transcription cancelled.' : 'Recording cancelled.')
+      hint(previousState === 'transcribing' ? 'Transcription cancelled.' : 'Recording cancelled.')
       setNoticeAction(null)
       focusCommandLater()
     }
@@ -477,6 +483,7 @@ export function AppShell() {
   async function saveServerSettings(patch: SettingsUpdate): Promise<boolean> {
     if (settingsSaving) return false
     const trigger = document.activeElement
+    setFeedback(undefined)
     setSettingsSaving(true)
     setSettingsError('')
     setSettingsNotice('')
@@ -614,7 +621,8 @@ export function AppShell() {
           setView(`list:${result.list_id}`)
         }
         setRecent(result.id)
-        setNotice('Task created.')
+        if (settingsOpen) hint('Task created.')
+        else setNotice('Task created.')
         setNoticeAction(page === 'Tasks' ? null : {
           label: 'View in Tasks', targetView: `list:${result.list_id}`, highlightId: result.id,
         })
@@ -658,12 +666,23 @@ export function AppShell() {
     commandInput.current?.focus()
   }
 
+  function islandError(message: string) {
+    hint(message, true)
+  }
+
   async function startVoice() {
     if (busy || voiceActiveRef.current || voiceState !== 'idle' || !commandList || pendingDelete) return
     clearNotice()
-    setError('')
+    if (mode === 'mock') {
+      hint('Dictation is off in Demo. Type a command or configure Live in Settings.')
+      return
+    }
+    if (mode !== 'live' || !settings?.stt_ready) {
+      hint('Set the API key in AI and save a speech model in Voice.')
+      return
+    }
     if (!isVoiceSupported()) {
-      setError('Voice recording is not supported in this browser. Type your command instead.')
+      islandError('Voice recording is not supported in this browser. Type your command instead.')
       focusCommandLater()
       return
     }
@@ -674,7 +693,7 @@ export function AppShell() {
     voiceListIdRef.current = capturedListId
     setVoiceState('requesting')
     setRecordingSeconds(0)
-    setNotice('Requesting microphone access…')
+    hint('Requesting microphone access…')
 
     let stream: MediaStream
     try {
@@ -684,8 +703,7 @@ export function AppShell() {
       voiceActiveRef.current = false
       voiceListIdRef.current = null
       setVoiceState('idle')
-      setNotice('')
-      setError(describeMicError(err))
+      islandError(describeMicError(err))
       focusCommandLater()
       return
     }
@@ -713,8 +731,7 @@ export function AppShell() {
       voiceActiveRef.current = false
       voiceListIdRef.current = null
       setVoiceState('idle')
-      setNotice('')
-      setError(describeMicError(err))
+      islandError(describeMicError(err))
       focusCommandLater()
       return
     }
@@ -735,8 +752,7 @@ export function AppShell() {
       voiceListIdRef.current = null
       setVoiceState('idle')
       setRecordingSeconds(0)
-      setNotice('')
-      setError('Voice recording failed. Try again or type your command.')
+      islandError('Voice recording failed. Try again or type your command.')
       focusCommandLater()
     }
 
@@ -754,8 +770,7 @@ export function AppShell() {
         voiceActiveRef.current = false
         voiceListIdRef.current = null
         setVoiceState('idle')
-        setNotice('')
-        setError('No speech detected. Try again or type your command.')
+        islandError('No speech detected. Try again or type your command.')
         focusCommandLater()
         return
       }
@@ -763,8 +778,7 @@ export function AppShell() {
         voiceActiveRef.current = false
         voiceListIdRef.current = null
         setVoiceState('idle')
-        setNotice('')
-        setError('Audio clip is too large (max 5 MB). Try a shorter command.')
+        islandError('Audio clip is too large (max 5 MB). Try a shorter command.')
         focusCommandLater()
         return
       }
@@ -772,7 +786,7 @@ export function AppShell() {
       const abortController = new AbortController()
       voiceAbortRef.current = abortController
       setVoiceState('transcribing')
-      setNotice('Transcribing audio…')
+      hint('Transcribing audio…')
 
       const speechLang = settings?.speech_language && settings.speech_language !== 'auto'
         ? settings.speech_language
@@ -790,15 +804,13 @@ export function AppShell() {
             throw new Error('No speech detected. Try again or type your command.')
           }
           setCommand(cleaned)
-          setError('')
-          setNotice('Transcript ready. Review and press Send.')
+          hint('Transcript ready. Review and press Send.')
           setNoticeAction(null)
         } catch (err) {
           if (!voiceGuard.current.isLatest(requestId)) return
           voiceListIdRef.current = null
           if (err instanceof DOMException && err.name === 'AbortError') return
-          setNotice('')
-          setError(
+          islandError(
             err instanceof TypeError && err.message === 'Request timed out.'
               ? 'Speech transcription timed out. Try again or type your command.'
               : err instanceof Error && err.message.trim()
@@ -825,8 +837,7 @@ export function AppShell() {
       voiceActiveRef.current = false
       voiceListIdRef.current = null
       setVoiceState('idle')
-      setNotice('')
-      setError(describeMicError(err))
+      islandError(describeMicError(err))
       focusCommandLater()
       return
     }
@@ -839,8 +850,7 @@ export function AppShell() {
         voiceListIdRef.current = null
         setVoiceState('idle')
         setRecordingSeconds(0)
-        setNotice('')
-        setError('Microphone disconnected. Try again or type your command.')
+        islandError('Microphone disconnected. Try again or type your command.')
         focusCommandLater()
       }
       if (track.readyState === 'ended') {
@@ -852,7 +862,7 @@ export function AppShell() {
 
     setVoiceState('recording')
     setRecordingSeconds(0)
-    setNotice('Listening… Press Stop to transcribe or Escape to cancel.')
+    hint('Listening… Press Stop to transcribe or Escape to cancel.')
     const startedAt = Date.now()
     voiceTimerRef.current = window.setInterval(() => {
       if (!voiceGuard.current.isLatest(requestId)) {
@@ -892,6 +902,10 @@ export function AppShell() {
     setError('')
     pendingFocus.current = 'command'
     try {
+      if (!choice && mode === 'live' && settings && !settings.llm_ready) {
+        hint('Set the API key and save a command model in Settings → AI.')
+        return
+      }
       if (choice && (!choices?.action || !currentCandidate(choice))) {
         throw new Error('The list changed. Check the tasks and send the command again.')
       }
@@ -900,7 +914,7 @@ export function AppShell() {
         : await sendCommand(listId, command.trim())
       if (result.kind === 'draft') {
         if (hasUnconfirmedDraft) {
-          setError('Review the previous draft in Add task before creating a new task.')
+          islandError('Review the previous draft in Add task before creating a new task.')
           return
         }
         setFormError('')
@@ -910,9 +924,9 @@ export function AppShell() {
       }
       if (result.kind === 'clarify') {
         setChoices(result)
-        setNotice(result.candidates.length
+        hint(result.candidates.length
           ? 'Choose the task you meant.'
-          : 'Try Add tea, Complete tea or Delete #12. Use Add task for dates and times.')
+          : 'Please specify one task and what you want to do with it.')
         return
       }
       if (result.kind === 'preview') {
@@ -925,7 +939,7 @@ export function AppShell() {
       } else if (result.kind === 'applied' && result.action === 'create_todo') {
         if (await refresh({ id: result.id, listId, state: 'open' })) {
           setRecent(result.id)
-          setNotice('Task created.')
+          hint('Task created.')
           setNoticeAction({ label: 'View in ' + targetList.name, targetView: `list:${listId}`, highlightId: result.id })
           setCommand('')
         }
@@ -933,7 +947,8 @@ export function AppShell() {
         setCommand('')
       }
     } catch (err) {
-      await recover(err, 'Command result uncertain. Check the list before retrying.')
+      await refresh()
+      islandError(formatRecoveryError(err, 'Command result uncertain. Check the list before retrying.'))
     } finally {
       commandInFlightRef.current = false
       setSaving(false)
@@ -1038,6 +1053,7 @@ export function AppShell() {
   const calendarTarget = lists.find(list => list.id === calendarList)
   const inCalendar = page === 'Calendar' || (settingsOpen && previousPage === 'Calendar')
   const commandList = (inCalendar ? calendarTarget : activeList) ?? defaultList ?? lists[0]
+  const mode = data?.mode ?? settings?.action_mode
   const busy = saving || loading || settingsSaving
   const inTrash = view === 'trash'
   const pendingDeleteTask = pendingDelete ? todos.find(task => task.id === pendingDelete.id) : undefined
@@ -1084,6 +1100,8 @@ export function AppShell() {
       } else if (voiceState !== 'idle') {
         event.preventDefault()
         cancelVoice()
+      } else if (feedback) {
+        clearNotice()
       } else if (settingsOpen && !busy) {
         event.preventDefault()
         navigate(previousPage)
@@ -1092,19 +1110,24 @@ export function AppShell() {
     }}>
       <TopBar collapsed={collapsed} toggle={() => setCollapsed(!collapsed)}>
         <TaskIsland inputRef={commandInput} cancelButtonRef={cancelVoiceButton} stopButtonRef={stopVoiceButton} text={command} listName={commandList?.name}
-          busy={busy} mode={data?.mode ?? settings?.action_mode} sttReady={settings?.stt_ready}
+          busy={busy} mode={mode} sttReady={settings?.stt_ready}
           voiceState={voiceState}
           recordingSeconds={recordingSeconds}
           onEdit={text => {
             setCommand(text)
             if (!text.trim()) voiceListIdRef.current = null
-            if (choices) clearNotice()
+            clearNotice()
           }}
           onSend={() => void runCommand()}
           onStartVoice={() => void startVoice()}
           onStopVoice={stopVoice}
           onCancelVoice={() => cancelVoice()} />
       </TopBar>
+      {feedback && (
+        <div className="island-feedback" role={feedback.error ? 'alert' : 'status'}>
+          {feedback.text}
+        </div>
+      )}
       <div className="shell-body">
         <TaskNavigation lists={lists} counts={counts} busy={busy} view={view}
           selectView={selectView} page={page} navigate={navigate} settingsTrigger={settingsTrigger}
@@ -1145,8 +1168,8 @@ export function AppShell() {
             </header>}
 
             <div className="status-bar" role="status" aria-live="polite">
-              <span>{notice || (saving ? 'Working…' : loading ? 'Loading tasks…' : '')}</span>
-              {noticeAction && (
+              <span>{settingsOpen || feedback ? '' : notice || (saving ? 'Working…' : loading ? 'Loading tasks…' : '')}</span>
+              {noticeAction && !settingsOpen && (
                 <button
                   type="button"
                   ref={statusActionRef}

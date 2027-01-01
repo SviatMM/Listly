@@ -10,7 +10,7 @@ export const speechModels = [{ id: 'gpt-transcribe', label: 'GPT-Transcribe' }]
 
 export function modelChoice(voice: boolean, saved: string | null) {
   const options = voice ? speechModels : commandModels
-  const initial = saved ?? options[0].id
+  const initial = saved ?? ''
   const legacy = !!saved && !options.some(option => option.id === saved)
   return { options, initial, legacy }
 }
