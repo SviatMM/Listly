@@ -14,6 +14,17 @@ class ActionError(Exception):
         self.code = code
 
 
+def _outcome_result(action: str, list_id: int, task_id: int, outcome: str) -> dict:
+    """Map SQLite versioned mutation outcomes to HTTP domain errors or clean responses."""
+    if outcome == "not_found":
+        raise ActionError(404, "not_found", "The selected task does not exist.")
+    if outcome == "conflict":
+        raise ActionError(409, "conflict", "The task changed. Refresh and try again.")
+    if outcome == "unchanged":
+        return {"kind": "unchanged", "id": task_id}
+    return {"kind": "applied", "action": action, "list_id": list_id, "id": task_id}
+
+
 class Actions:
     def __init__(self, path: Path):
         self.path = path
@@ -60,25 +71,14 @@ class Actions:
             }
 
         task = body.proposal
-        if task.action in ("reopen_todo", "restore_todo", "trash_todo"):
-            fn = (
-                store.reopen_todo
-                if task.action == "reopen_todo"
-                else store.restore_todo
-                if task.action == "restore_todo"
-                else store.trash_todo
-            )
-            outcome = fn(self.path, body.list_id, task.id, body.version)
-            if outcome == "not_found":
-                raise ActionError(404, "not_found", "The selected task does not exist.")
-            if outcome == "conflict":
-                raise ActionError(409, "conflict", "The task changed. Refresh and try again.")
-            if outcome == "unchanged":
-                return {"kind": "unchanged", "id": task.id}
-            return {
-                "kind": "applied", "action": task.action,
-                "list_id": body.list_id, "id": task.id,
-            }
+        recovery_handlers = {
+            "reopen_todo": store.reopen_todo,
+            "restore_todo": store.restore_todo,
+            "trash_todo": store.trash_todo,
+        }
+        if task.action in recovery_handlers:
+            outcome = recovery_handlers[task.action](self.path, body.list_id, task.id, body.version)
+            return _outcome_result(task.action, body.list_id, task.id, outcome)
 
         if task.action == "complete_todo":
             if require_confirmation:
@@ -91,16 +91,7 @@ class Actions:
                     return {"kind": "unchanged", "id": task.id}
                 return self._make_preview("complete_todo", body.list_id, task.id, body.version, target["title"])
             outcome = store.complete_todo(self.path, body.list_id, task.id, body.version)
-            if outcome == "not_found":
-                raise ActionError(404, "not_found", "The selected task does not exist.")
-            if outcome == "conflict":
-                raise ActionError(409, "conflict", "The task changed. Refresh and try again.")
-            if outcome == "unchanged":
-                return {"kind": "unchanged", "id": task.id}
-            return {
-                "kind": "applied", "action": task.action,
-                "list_id": body.list_id, "id": task.id,
-            }
+            return _outcome_result(task.action, body.list_id, task.id, outcome)
 
         target = store.get_active_todo(self.path, body.list_id, task.id)
         if target is None:

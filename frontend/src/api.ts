@@ -326,10 +326,12 @@ function isCommandAction(value: unknown): value is CommandAction {
   return value === 'complete_todo' || value === 'delete_todo'
 }
 
+const FORBIDDEN_SINGLE_LINE_CHARS = /[\r\n\x00-\x1f\x7f\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/
+const FORBIDDEN_TRANSCRIPT_CHARS = /[\x00-\x08\x0e-\x1f\x7f\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/
+
 function readClarifyQuestion(value: unknown): string | undefined {
   if (value === undefined) return undefined
-  if (!isNonEmptyString(value) || Array.from(value).length > 160 ||
-      /[\r\n\x00-\x1f\x7f\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/.test(value)) {
+  if (!isNonEmptyString(value) || Array.from(value).length > 160 || FORBIDDEN_SINGLE_LINE_CHARS.test(value)) {
     throw new TypeError('Invalid clarification question.')
   }
   return value
@@ -343,7 +345,7 @@ function readDraft(
   localDate?: string,
 ): TitleDraft {
   if (result.list_id !== listId || !isNonEmptyString(result.title) || Array.from(result.title).length > 500 ||
-    /[\x00-\x1f\x7f\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/.test(result.title)) {
+    FORBIDDEN_SINGLE_LINE_CHARS.test(result.title)) {
     throw new TypeError('Invalid title suggestion.')
   }
   if (!Object.keys(result).every(key => DRAFT_ALLOWED_KEYS.has(key))) {
@@ -497,8 +499,6 @@ export async function sendCommand(
   }
   throw new TypeError('Unconfirmed command response.')
 }
-
-const FORBIDDEN_TRANSCRIPT_CHARS = /[\x00-\x08\x0e-\x1f\x7f\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/
 
 function isPermissionMode(value: unknown): value is PermissionMode {
   return value === 'limited' || value === 'standard' || value === 'full'

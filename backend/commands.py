@@ -686,103 +686,110 @@ def _demo_scheduled_draft(
     return draft
 
 
-def _handle_live_command(
+def _apply_or_draft_scheduled(
+    actions: Actions,
+    list_id: int,
+    scheduled: CreateTodo,
+    permissions: PermissionMode,
+) -> dict:
+    if permissions in ("standard", "full"):
+        return actions.execute(CreateRequest(list_id=list_id, proposal=scheduled))
+    return {
+        "kind": "draft",
+        "list_id": list_id,
+        "title": scheduled.title,
+        "due_date": scheduled.due_date,
+        "due_time": scheduled.due_time,
+    }
+
+
+def _handle_live_draft(
     body: CommandRequest,
     actions: Actions,
-    rows: list[dict],
+    cleaned_text: str,
+    text_tokens: list[str],
+    leading: str | None,
+    verb_idx: int,
+    explicit_id: int | None,
     provider: CommandProvider | ProposeFn | None,
     instructions: str,
     permissions: PermissionMode,
 ) -> dict:
+    """Channel 1: LLM-first task creation (no existing tasks sent, bounded clarify, permission-gated)."""
     clarify = {"kind": "clarify", "candidates": []}
-    if len(body.text.splitlines()) > 1 or ";" in body.text:
+    if explicit_id is not None:
+        return clarify
+    if leading == "create_todo" and not text_tokens[verb_idx + 1 :]:
         return clarify
 
-    cleaned_text = " ".join(body.text.split())
-    if (
-        BULK_COMMAND.search(cleaned_text)
-        or PERMISSION_CHANGE_COMMAND.search(cleaned_text)
-        or has_compound_action(cleaned_text)
-        or is_negated_command(cleaned_text)
-        or is_status_question(cleaned_text)
-    ):
+    clarify_ctx: dict[str, Any] | None = None
+    combined_source = cleaned_text
+    if body.clarify_context is not None:
+        prior_fragments = _clarify_fragments(body.clarify_context)
+        if any(_is_unsafe_context_fragment(frag) for frag in prior_fragments):
+            return clarify
+        if not _is_independent_new_intent(
+            cleaned_text, body.local_date, body.local_time, body.local_timezone
+        ):
+            prev = " ".join(body.clarify_context.previous_command.split())
+            clarify_ctx = {"previous_command": prev, "question": body.clarify_context.question}
+            if body.clarify_context.fragments is not None:
+                clarify_ctx["fragments"] = prior_fragments
+            combined_source = " ".join([*prior_fragments, cleaned_text]).strip()
+
+    if body.local_date is None and has_schedule_cue(combined_source):
         return clarify
-
-    explicit_id, valid_id = _extract_single_explicit_id(cleaned_text)
-    if not valid_id:
+    if body.local_time is None and has_relative_time_cue(combined_source):
         return clarify
+    if provider is None:
+        raise ActionError(503, "unavailable", "Live AI command provider is not configured on the server.")
 
-    leading, verb_idx = leading_intent(cleaned_text)
-    text_tokens = word_tokens(cleaned_text)
-    folded_text = unicodedata.normalize("NFC", cleaned_text).translate(APOSTROPHES)
-    if (
-        leading in ("complete_todo", "delete_todo")
-        and explicit_id is None
-        and text_tokens[verb_idx] in AMBIGUOUS_TASK_VERBS
-        and (has_schedule_cue(cleaned_text) or UNSUPPORTED_DATE.search(folded_text))
-        and not any(_contains_subsequence(text_tokens[verb_idx + 1 :], word_tokens(row["title"])) for row in rows)
-    ):
-        leading = None
-
-    # Channel 1: LLM-first review-only task creation (natural UA/EN phrasing, questions, declarative).
-    # Never sends existing task titles, never executes a write directly.
-    if leading not in ("complete_todo", "delete_todo"):
-        if explicit_id is not None:
-            return clarify
-        if leading == "create_todo" and not text_tokens[verb_idx + 1 :]:
-            return clarify
-        clarify_ctx: dict[str, Any] | None = None
-        combined_source = cleaned_text
-        if body.clarify_context is not None:
-            prior_fragments = _clarify_fragments(body.clarify_context)
-            if any(_is_unsafe_context_fragment(frag) for frag in prior_fragments):
-                return clarify
-            if not _is_independent_new_intent(
-                cleaned_text, body.local_date, body.local_time, body.local_timezone
-            ):
-                prev = " ".join(body.clarify_context.previous_command.split())
-                clarify_ctx = {"previous_command": prev, "question": body.clarify_context.question}
-                if body.clarify_context.fragments is not None:
-                    clarify_ctx["fragments"] = prior_fragments
-                combined_source = " ".join([*prior_fragments, cleaned_text]).strip()
-        if body.local_date is None and has_schedule_cue(combined_source):
-            return clarify
-        if body.local_time is None and has_relative_time_cue(combined_source):
-            return clarify
-        if provider is None:
-            raise ActionError(503, "unavailable", "Live AI command provider is not configured on the server.")
-        raw = _call_provider(
-            lambda: _call_propose_draft(
-                provider,
-                cleaned_text,
-                local_date=body.local_date,
-                local_time=body.local_time,
-                local_timezone=body.local_timezone,
-                instructions=instructions,
-                clarify_ctx=clarify_ctx,
-            )
-        )
-        draft = validate_task_draft(
-            raw,
-            body.list_id,
-            body.local_date,
-            combined_source,
+    raw = _call_provider(
+        lambda: _call_propose_draft(
+            provider,
+            cleaned_text,
+            local_date=body.local_date,
             local_time=body.local_time,
             local_timezone=body.local_timezone,
+            instructions=instructions,
+            clarify_ctx=clarify_ctx,
         )
-        if draft["kind"] == "draft" and permissions in ("standard", "full"):
-            return actions.execute(CreateRequest(
-                list_id=body.list_id,
-                proposal=CreateTodo(
-                    action="create_todo",
-                    title=draft["title"],
-                    due_date=draft.get("due_date"),
-                    due_time=draft.get("due_time"),
-                ),
-            ))
-        return draft
+    )
+    draft = validate_task_draft(
+        raw,
+        body.list_id,
+        body.local_date,
+        combined_source,
+        local_time=body.local_time,
+        local_timezone=body.local_timezone,
+    )
+    if draft["kind"] == "draft" and permissions in ("standard", "full"):
+        return actions.execute(CreateRequest(
+            list_id=body.list_id,
+            proposal=CreateTodo(
+                action="create_todo",
+                title=draft["title"],
+                due_date=draft.get("due_date"),
+                due_time=draft.get("due_time"),
+            ),
+        ))
+    return draft
 
-    # Channel 2: Existing-task completion & deletion retain strict deterministic target/wrapper/preview guards.
+
+def _handle_live_selection(
+    body: CommandRequest,
+    actions: Actions,
+    rows: list[dict],
+    cleaned_text: str,
+    text_tokens: list[str],
+    leading: str,
+    verb_idx: int,
+    explicit_id: int | None,
+    provider: CommandProvider | ProposeFn | None,
+    permissions: PermissionMode,
+) -> dict:
+    """Channel 2: Existing-task complete/delete with strict target, wrapper, version, and preview guards."""
+    clarify = {"kind": "clarify", "candidates": []}
     payload_tokens = text_tokens[verb_idx + 1 :]
     if not payload_tokens:
         return clarify
@@ -906,6 +913,56 @@ def _handle_live_command(
     )
 
 
+def _handle_live_command(
+    body: CommandRequest,
+    actions: Actions,
+    rows: list[dict],
+    provider: CommandProvider | ProposeFn | None,
+    instructions: str,
+    permissions: PermissionMode,
+) -> dict:
+    """Validate shared safety guards and route to Channel 1 (draft) or Channel 2 (selection)."""
+    clarify = {"kind": "clarify", "candidates": []}
+    if len(body.text.splitlines()) > 1 or ";" in body.text:
+        return clarify
+
+    cleaned_text = " ".join(body.text.split())
+    if (
+        BULK_COMMAND.search(cleaned_text)
+        or PERMISSION_CHANGE_COMMAND.search(cleaned_text)
+        or has_compound_action(cleaned_text)
+        or is_negated_command(cleaned_text)
+        or is_status_question(cleaned_text)
+    ):
+        return clarify
+
+    explicit_id, valid_id = _extract_single_explicit_id(cleaned_text)
+    if not valid_id:
+        return clarify
+
+    leading, verb_idx = leading_intent(cleaned_text)
+    text_tokens = word_tokens(cleaned_text)
+    folded_text = unicodedata.normalize("NFC", cleaned_text).translate(APOSTROPHES)
+    if (
+        leading in ("complete_todo", "delete_todo")
+        and explicit_id is None
+        and text_tokens[verb_idx] in AMBIGUOUS_TASK_VERBS
+        and (has_schedule_cue(cleaned_text) or UNSUPPORTED_DATE.search(folded_text))
+        and not any(_contains_subsequence(text_tokens[verb_idx + 1 :], word_tokens(row["title"])) for row in rows)
+    ):
+        leading = None
+
+    if leading not in ("complete_todo", "delete_todo"):
+        return _handle_live_draft(
+            body, actions, cleaned_text, text_tokens, leading, verb_idx,
+            explicit_id, provider, instructions, permissions,
+        )
+    return _handle_live_selection(
+        body, actions, rows, cleaned_text, text_tokens, leading, verb_idx,
+        explicit_id, provider, permissions,
+    )
+
+
 def handle_command(
     body: CommandRequest,
     actions: Actions,
@@ -931,15 +988,7 @@ def handle_command(
             combined = " ".join([*prior_fragments, cleaned_text]).strip()
             scheduled = _demo_scheduled_draft(body, raw_override=combined, allow_title_before_time=True)
             if scheduled is not None:
-                if permissions in ("standard", "full"):
-                    return actions.execute(CreateRequest(list_id=body.list_id, proposal=scheduled))
-                return {
-                    "kind": "draft",
-                    "list_id": body.list_id,
-                    "title": scheduled.title,
-                    "due_date": scheduled.due_date,
-                    "due_time": scheduled.due_time,
-                }
+                return _apply_or_draft_scheduled(actions, body.list_id, scheduled, permissions)
             return {"kind": "clarify", "candidates": []}
 
     if has_schedule_cue(body.text):
@@ -951,13 +1000,5 @@ def handle_command(
             scheduled = _demo_scheduled_draft(body)
             if not scheduled:
                 return {"kind": "clarify", "candidates": []}
-            if permissions in ("standard", "full"):
-                return actions.execute(CreateRequest(list_id=body.list_id, proposal=scheduled))
-            return {
-                "kind": "draft",
-                "list_id": body.list_id,
-                "title": scheduled.title,
-                "due_date": scheduled.due_date,
-                "due_time": scheduled.due_time,
-            }
+            return _apply_or_draft_scheduled(actions, body.list_id, scheduled, permissions)
     return _handle_mock_command(body, actions, rows, provider, permissions)
