@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { afterEach, it } from 'node:test'
 import { transcribeAudio } from '../src/api.ts'
 import {
+  appendTranscript,
   describeMicError,
   filenameForAudioMime,
   formatRecordingTime,
@@ -44,6 +45,17 @@ it('formats recording timer, checks browser capability and describes mic fallbac
 
   assert.equal(normalizeTranscriptForDraft('  Додай   чай \n '), 'Додай чай')
   assert.equal(normalizeTranscriptForDraft('a'.repeat(600)).length, 500)
+})
+
+it('appends dictation without discarding the typed prefix or splitting punctuation', () => {
+  assert.equal(appendTranscript('Додай  ', '  купити   чай  '), 'Додай купити чай')
+  assert.equal(appendTranscript('Bring milk', ', bread and tea.'), 'Bring milk, bread and tea.')
+  assert.equal(appendTranscript('План «', 'Запуск»'), 'План «Запуск»')
+  assert.equal(appendTranscript('', '  Bring  milk. '), 'Bring milk.')
+  assert.equal(appendTranscript('Keep this', '   '), 'Keep this')
+  assert.equal(appendTranscript('a'.repeat(498), 'b')?.length, 500)
+  assert.equal(appendTranscript('a'.repeat(499), 'b'), null)
+  assert.equal(appendTranscript('a'.repeat(498), '🕓'), null)
 })
 
 it('posts multipart audio to /api/transcribe and returns trimmed transcript text', async () => {

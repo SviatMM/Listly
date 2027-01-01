@@ -90,3 +90,13 @@ export function describeMicError(err: unknown, lang: InterfaceLanguage = 'en'): 
 export function normalizeTranscriptForDraft(text: string, maxLength = 500): string {
   return text.replace(/\s+/g, ' ').trim().slice(0, maxLength)
 }
+
+/** Keep the typed draft intact if the whole transcript cannot fit. */
+export function appendTranscript(draft: string, transcript: string): string | null {
+  const speech = normalizeTranscriptForDraft(transcript, transcript.length)
+  if (!speech) return draft
+  const base = draft.trimEnd()
+  const separator = !base || /[(«“]$/.test(base) || /^[,.;:!?…)»”]/.test(speech) ? '' : ' '
+  const combined = base + separator + speech
+  return combined.length <= 500 ? combined : null
+}
