@@ -233,7 +233,7 @@ def _decode_openai_proposal(raw_text: str) -> dict[str, Any]:
     """Translate strict Responses JSON text into the server's untrusted proposal shape."""
     try:
         parsed = json.loads(raw_text)
-    except json.JSONDecodeError as exc:
+    except (json.JSONDecodeError, RecursionError) as exc:
         raise ProviderResponseError("Invalid command proposal.") from exc
     if not isinstance(parsed, dict):
         raise ProviderResponseError("Invalid command proposal.")

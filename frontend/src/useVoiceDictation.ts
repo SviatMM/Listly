@@ -311,7 +311,7 @@ export function useVoiceDictation(options: UseVoiceDictationOptions) {
   }
 
   useEffect(() => {
-    const cleanup = () => {
+    const release = () => {
       voiceActiveRef.current = false
       voiceStateRef.current = 'idle'
       voiceGuard.current.start()
@@ -319,10 +319,15 @@ export function useVoiceDictation(options: UseVoiceDictationOptions) {
       voiceAbortRef.current = null
       stopVoiceHardware()
     }
-    window.addEventListener('pagehide', cleanup)
+    const onPageHide = () => {
+      release()
+      setVoiceState('idle')
+      setRecordingSeconds(0)
+    }
+    window.addEventListener('pagehide', onPageHide)
     return () => {
-      window.removeEventListener('pagehide', cleanup)
-      cleanup()
+      window.removeEventListener('pagehide', onPageHide)
+      release()
     }
   }, [])
 

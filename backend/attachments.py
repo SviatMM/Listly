@@ -251,7 +251,7 @@ def suggest_task(raw: bytearray, path: Path, provider: OpenAICommandProvider, pr
     clarify_ctx: dict[str, str] | None = None
     if body.clarify_context is not None:
         prev = " ".join(body.clarify_context.previous_command.split())
-        if prev and _is_blocked_text(prev, body.local_date):
+        if prev and _is_blocked_text(prev, body.local_date, check_leading=True):
             return clarify
         clarify_ctx = {"previous_command": prev, "question": body.clarify_context.question}
     sensitive_blob = cleaned + "\n" + preferences

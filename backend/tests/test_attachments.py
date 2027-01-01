@@ -251,7 +251,7 @@ def test_audit_attachment_multi_task_and_unsafe_clarify_context_blocked(live):
     body = message(file())
     for text in ("Create multiple tasks", "Створи кілька задач", "Випиши всі завдання"):
         assert client.post(URL, json={**body, "text": text}).json() == {"kind": "clarify", "candidates": []}
-    for prev in ("Не створюй задачу", "Did I complete Milk?", "Create all tasks"):
+    for prev in ("Не створюй задачу", "Did I complete Milk?", "Create all tasks", "Delete report"):
         res = client.post(URL, json={
             **body, "text": "yes", "local_date": "2026-12-31",
             "clarify_context": {"previous_command": prev, "question": "Which task?"},
