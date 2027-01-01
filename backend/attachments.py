@@ -278,13 +278,14 @@ def suggest_task(raw: bytearray, path: Path, provider: OpenAICommandProvider, pr
             if body.clarify_context.fragments is not None
             else ([prev] if prev else [])
         )
-        for frag in prior_fragments:
+        all_ctx_texts = ([prev] if prev else []) + [f for f in prior_fragments if f != prev]
+        for frag in all_ctx_texts:
             if _is_blocked_text(frag, body.local_date, local_time=body.local_time, check_leading=True):
                 return clarify
         clarify_ctx = {"previous_command": prev, "question": body.clarify_context.question}
         if body.clarify_context.fragments is not None:
             clarify_ctx["fragments"] = prior_fragments
-        combined_source = " ".join([*prior_fragments, cleaned]).strip()
+        combined_source = " ".join([*all_ctx_texts, cleaned]).strip()
     sensitive_blob = cleaned + "\n" + preferences
     if clarify_ctx is not None:
         frag_blob = "\n".join(clarify_ctx.get("fragments", [])) if isinstance(clarify_ctx.get("fragments"), list) else ""

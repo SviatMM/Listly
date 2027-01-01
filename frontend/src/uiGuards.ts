@@ -145,10 +145,27 @@ const CREATE_LEAD_WORDS = new Set([
   'add', 'create', 'додай', 'додати', 'створи', 'створити', 'запиши', 'записати', 'напиши', 'написати',
 ])
 
-const SCHEDULE_ONLY_TAIL = /^(?:(?:на|о|об|в|у|at|for|in|через|за)\s+|(?:сьогодні|завтра|today|tomorrow|пів\s*години|півтор[иа]\s+години|годину(?:\s+з\s+половиною)?|хвилину|half\s+(?:an\s+)?hour|(?:an?|one)\s+hour(?:\s+and\s+a\s+half)?|one\s+and\s+a\s+half\s+hours?|(?:a|one)\s+minute|\d{1,4}(?:[.,:]\d{1,2})?\s*(?:годин[иу]?|год\.?|хвилин[иу]?|хв\.?|hours?|hrs?|hr|h|minutes?|mins?|min|m|[ap]\.?m\.?)?|ранку|вечора|дня|ночі|morning|evening|afternoon|night|in\s+the\s+(?:morning|evening|afternoon|night)|am|pm|і|та|and)\s*)+$/i
+const DECLARATIVE_LEAD_PATTERN = /^(?:мені\s+(?:треба|потрібно)|i\s+(?:need|have)\s+to)\s+(.+)$/i
+
+const BARE_NON_TASK_UTTERANCES = new Set([
+  'hello', 'hi', 'hey', 'привіт', 'ок', 'ok', 'так', 'yes', 'ні', 'no',
+])
+
+const UNSAFE_CLARIFY_SEED = /(?:;|:\/\/|[#№]\d|(?<![\p{L}\p{N}_])(?:не|ні|нет|don't|dont|not|never)\s+(?:додав[\p{L}]*|створ[\p{L}]*|запис[\p{L}]*|видал[\p{L}]*|заверш[\p{L}]*|add|create|delete|remove|complete)(?![\p{L}\p{N}_])|(?<![\p{L}\p{N}_])(?:delete|remove|clear|wipe|empty|видали|видалити|очисти|очисть)\s+(?:all|everything|всі|усі|все|усе|список)(?![\p{L}\p{N}_])|(?<![\p{L}\p{N}_])(?:set|switch|change|grant|enable|зміни|перемкни|увімкни)\s+(?:(?:to|на|в)\s+)?(?:(?:my|the|app|ai|listly)\s+)?(?:permissions?|full\s+access|full\s+mode|дозвол[\p{L}]*|повн[\p{L}]*\s+доступ[\p{L}]*)(?![\p{L}\p{N}_])|ai_permissions\s*=)/iu
+
+const SCHEDULE_ONLY_TAIL = /^(?:(?:на|о|об|в|у|at|for|in|через|за)\s+|(?:сьогодні|завтра|today|tomorrow|пів\s*години|півтор[иа]\s+години|годину(?:\s+з\s+половиною)?|хвилину|half\s+(?:an\s+)?hour|(?:an?|one)\s+hour(?:\s+and\s+a\s+half)?|one\s+and\s+a\s+half\s+hours?|(?:a|one)\s+minute|\d{1,4}(?:[.,:]\d{1,2})?\s*(?:годин[іуа]?|год\.?|хвилин[иу]?|хв\.?|hours?|hrs?|hr|h|minutes?|mins?|min|m|o'clock|[ap]\.?m\.?)?|noon|midnight|опівдні|опівночі|ранку|вечора|дня|ночі|morning|evening|afternoon|night|in\s+the\s+(?:morning|evening|afternoon|night)|am|pm|і|та|and)\s*)+$/i
 
 function safeTruncateCodePoints(text: string, maxCodePoints: number): string {
   return Array.from(text).slice(0, maxCodePoints).join('')
+}
+
+function isNonClarifiableSeed(text: string): boolean {
+  const trimmed = text.trim()
+  if (!trimmed) return false
+  const norm = trimmed.toLowerCase().replace(/[.,!?;:…]+$/g, '').trim()
+  if (BARE_NON_TASK_UTTERANCES.has(norm)) return true
+  if (UNSAFE_CLARIFY_SEED.test(trimmed)) return true
+  return false
 }
 
 export function isIndependentIntentText(text: string): boolean {
@@ -169,6 +186,9 @@ export function isIndependentIntentText(text: string): boolean {
     const tail = rawTokens.slice(idx + 1).join(' ')
     if (tail && !SCHEDULE_ONLY_TAIL.test(tail)) return true
   }
+  const restText = rawTokens.slice(idx).join(' ')
+  const decl = DECLARATIVE_LEAD_PATTERN.exec(restText)
+  if (decl && decl[1] && !SCHEDULE_ONLY_TAIL.test(decl[1])) return true
   return false
 }
 
@@ -199,6 +219,9 @@ export function nextPendingClarify(params: {
     return null
   }
   const trimmed = params.submittedText.trim()
+  if (isNonClarifiableSeed(trimmed)) {
+    return null
+  }
   const prev = params.previous && params.previous.listId === params.listId ? params.previous : null
   const continuing = Boolean(prev) && !isIndependentIntentText(trimmed)
 

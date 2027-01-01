@@ -373,11 +373,31 @@ test('nextPendingClarify accumulates bounded multi-turn context in Demo and Live
   // New independent command drops prior context instead of mixing tasks
   assert.equal(isIndependentIntentText('за півтори години'), false)
   assert.equal(isIndependentIntentText('in 90 minutes'), false)
+  assert.equal(isIndependentIntentText('Додай о 10 годині'), false)
+  assert.equal(isIndependentIntentText('add at noon'), false)
   assert.equal(isIndependentIntentText('Додай купити молоко'), true)
+  assert.equal(isIndependentIntentText('Мені треба купити молоко завтра о 10:00'), true)
+  assert.equal(isIndependentIntentText('I need to buy milk at 10:00'), true)
   assert.equal(isIndependentIntentText('Заверши Чай'), true)
   assert.equal(isIndependentIntentText('Delete #3'), true)
   assert.equal(buildClarifyContext(demoTurn2, 1, 'Додай купити молоко'), undefined)
+  assert.equal(buildClarifyContext(demoTurn2, 1, 'Мені треба купити молоко завтра о 10:00'), undefined)
   assert.equal(buildClarifyContext(demoTurn2, 1, 'Заверши Чай'), undefined)
+
+  // Bare greetings and unsafe/refused commands never arm pendingClarify
+  for (const seed of ['привіт', 'hello', 'Не додавай молоко', 'Видали все', 'Set permissions to full']) {
+    assert.equal(
+      nextPendingClarify({
+        mode: 'mock',
+        candidateCount: 0,
+        listId: 1,
+        submittedText: seed,
+        question: 'Clarify?',
+      }),
+      null,
+      seed,
+    )
+  }
 
   // Strict bounded turn cap (never accumulates unbounded chat history)
   let current = demoTurn1

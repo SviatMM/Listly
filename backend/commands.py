@@ -522,40 +522,30 @@ def validate_task_draft(
     if len(words) == 1 and words[0] in NATURAL_VERBS:
         return clarify
 
-    if has_relative_time_cue(source_text) and (local_date is None or local_time is None):
-        return clarify
-
-    resolved_relative = (
-        resolve_relative_deadline(source_text, local_date, local_time, local_timezone)
-        if has_relative_time_cue(source_text)
-        else None
-    )
-    due_date = todo.due_date
-    due_time = todo.due_time
-    if resolved_relative is not None:
+    if has_relative_time_cue(source_text):
+        if local_date is None or local_time is None:
+            return clarify
+        resolved_relative = resolve_relative_deadline(source_text, local_date, local_time, local_timezone)
+        if resolved_relative is None:
+            return clarify
         due_date, due_time = resolved_relative
-    elif due_date is not None:
-        proposed = date.fromisoformat(due_date)
-        if local_date is not None:
-            today = date.fromisoformat(local_date)
-            max_due = date.max if (date.max - today).days <= 3660 else today + timedelta(days=3660)
-            if proposed < today or proposed > max_due:
-                return clarify
-            if (
-                has_relative_time_cue(source_text)
-                and due_date == local_date
-                and due_time is not None
-                and local_time is not None
-                and due_time <= local_time
-            ):
-                return clarify
-        else:
-            if not allow_external_date and due_date not in source_text:
-                return clarify
-            if not 2000 <= proposed.year <= 2100:
-                return clarify
-    elif local_date is None and has_schedule_cue(source_text):
-        return clarify
+    else:
+        due_date = todo.due_date
+        due_time = todo.due_time
+        if due_date is not None:
+            proposed = date.fromisoformat(due_date)
+            if local_date is not None:
+                today = date.fromisoformat(local_date)
+                max_due = date.max if (date.max - today).days <= 3660 else today + timedelta(days=3660)
+                if proposed < today or proposed > max_due:
+                    return clarify
+            else:
+                if not allow_external_date and due_date not in source_text:
+                    return clarify
+                if not 2000 <= proposed.year <= 2100:
+                    return clarify
+        elif local_date is None and has_schedule_cue(source_text):
+            return clarify
 
     draft: dict[str, Any] = {"kind": "draft", "list_id": list_id, "title": todo.title}
     if due_date is not None:
@@ -572,6 +562,20 @@ def _clarify_fragments(ctx: ClarifyContext) -> list[str]:
     return [prev] if prev else []
 
 
+def _clarify_context_texts(ctx: ClarifyContext) -> list[str]:
+    """Return every user-supplied context text (previous_command plus any fragments) for safety checks."""
+    texts: list[str] = []
+    prev = " ".join(ctx.previous_command.split())
+    if prev:
+        texts.append(prev)
+    if ctx.fragments is not None:
+        for item in ctx.fragments:
+            cleaned = " ".join(item.split())
+            if cleaned and cleaned not in texts:
+                texts.append(cleaned)
+    return texts
+
+
 def _is_unsafe_context_fragment(text: str) -> bool:
     return bool(
         ";" in text
@@ -583,6 +587,13 @@ def _is_unsafe_context_fragment(text: str) -> bool:
         or is_negated_command(text)
         or is_status_question(text)
     )
+
+
+_BARE_NON_TASK_CONTEXT = frozenset({"hello", "hi", "hey", "привіт", "ок", "ok", "так", "yes", "ні", "no"})
+_TIME_OF_DAY_ADVERBS = frozenset({
+    "вранці", "зранку", "уранці", "вдень", "удень", "ввечері", "увечері", "вночі", "уночі",
+    "tonight", "morning", "evening", "afternoon", "night",
+})
 
 
 def _is_independent_new_intent(
@@ -607,9 +618,9 @@ def _is_independent_new_intent(
             local_date,
             local_time=local_time,
             local_timezone=local_timezone,
-            allow_title_before_time=False,
+            allow_title_before_time=True,
         )
-        if standalone is not None:
+        if standalone is not None and normalize(standalone.title) not in _TIME_OF_DAY_ADVERBS:
             return True
     return False
 
@@ -725,9 +736,10 @@ def _handle_live_draft(
     clarify_ctx: dict[str, Any] | None = None
     combined_source = cleaned_text
     if body.clarify_context is not None:
-        prior_fragments = _clarify_fragments(body.clarify_context)
-        if any(_is_unsafe_context_fragment(frag) for frag in prior_fragments):
+        all_ctx_texts = _clarify_context_texts(body.clarify_context)
+        if any(_is_unsafe_context_fragment(frag) for frag in all_ctx_texts):
             return clarify
+        prior_fragments = _clarify_fragments(body.clarify_context)
         if not _is_independent_new_intent(
             cleaned_text, body.local_date, body.local_time, body.local_timezone
         ):
@@ -735,12 +747,17 @@ def _handle_live_draft(
             clarify_ctx = {"previous_command": prev, "question": body.clarify_context.question}
             if body.clarify_context.fragments is not None:
                 clarify_ctx["fragments"] = prior_fragments
-            combined_source = " ".join([*prior_fragments, cleaned_text]).strip()
+            combined_source = " ".join([*all_ctx_texts, cleaned_text]).strip()
 
     if body.local_date is None and has_schedule_cue(combined_source):
         return clarify
-    if body.local_time is None and has_relative_time_cue(combined_source):
-        return clarify
+    if has_relative_time_cue(combined_source):
+        if body.local_time is None:
+            return clarify
+        if resolve_relative_deadline(
+            combined_source, body.local_date, body.local_time, body.local_timezone
+        ) is None:
+            return clarify
     if provider is None:
         raise ActionError(503, "unavailable", "Live AI command provider is not configured on the server.")
 
@@ -979,9 +996,15 @@ def handle_command(
 
     cleaned_text = " ".join(body.text.split())
     if body.clarify_context is not None:
-        prior_fragments = _clarify_fragments(body.clarify_context)
-        if any(_is_unsafe_context_fragment(frag) for frag in prior_fragments):
+        if len(body.text.splitlines()) > 1 or ";" in body.text:
             return {"kind": "clarify", "candidates": []}
+        all_ctx_texts = _clarify_context_texts(body.clarify_context)
+        if any(_is_unsafe_context_fragment(frag) for frag in all_ctx_texts):
+            return {"kind": "clarify", "candidates": []}
+        prior_fragments = [
+            frag for frag in _clarify_fragments(body.clarify_context)
+            if normalize(frag) not in _BARE_NON_TASK_CONTEXT
+        ]
         if prior_fragments and not _is_independent_new_intent(
             cleaned_text, body.local_date, body.local_time, body.local_timezone
         ):

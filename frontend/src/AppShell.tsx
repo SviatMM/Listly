@@ -730,23 +730,23 @@ export function AppShell() {
     const submittedText = command.trim()
     const priorClarify = !choice ? pendingClarify : null
     const activeClarify = !choice ? buildClarifyContext(priorClarify, listId, submittedText) : undefined
-    setSending(true)
-    clearNotice()
-    setError('')
     pendingFocus.current = 'command'
     try {
       if (files.length && mode !== 'live') {
-        hint(m.status.switchLiveFiles)
+        hint(m.status.switchLiveFiles, false, Boolean(priorClarify))
         return
       }
       if (files.length && hasUnconfirmedDraft) {
-        hint(m.status.finishOpenDraft)
+        hint(m.status.finishOpenDraft, false, Boolean(priorClarify))
         return
       }
       if (!choice && mode === 'live' && settings && !settings.llm_ready) {
-        hint(m.status.configureLlm)
+        hint(m.status.configureLlm, false, Boolean(priorClarify))
         return
       }
+      setSending(true)
+      clearNotice()
+      setError('')
       if (choice && (!choices?.action || !currentCandidate(choice))) {
         throw new Error(m.status.listChangedRetry)
       }
@@ -761,6 +761,7 @@ export function AppShell() {
           : await sendCommand(listId, submittedText, undefined, localDate, activeClarify, aiPermissions, localTime, localTimezone)
       if (result.kind === 'draft') {
         if (hasUnconfirmedDraft) {
+          if (activeClarify && priorClarify) setPendingClarify(priorClarify)
           islandError(m.status.finishOpenDraft)
           return
         }
