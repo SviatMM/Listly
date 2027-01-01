@@ -1,3 +1,6 @@
+import { getMessages } from './i18n.ts'
+import type { InterfaceLanguage } from './preferences'
+
 export type VoiceState = 'idle' | 'requesting' | 'recording' | 'transcribing'
 
 export const MAX_RECORDING_SECONDS = 60
@@ -61,26 +64,27 @@ export function isVoiceSupported(
   return typeof nav?.mediaDevices?.getUserMedia === 'function' && hasMediaRecorder
 }
 
-export function describeMicError(err: unknown): string {
+export function describeMicError(err: unknown, lang: InterfaceLanguage = 'en'): string {
+  const t = getMessages(lang).mic
   const name = err instanceof Error || (typeof err === 'object' && err !== null && 'name' in err)
     ? String((err as { name?: unknown }).name ?? '')
     : ''
   if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
-    return 'Microphone access was denied. Allow microphone access or type your command.'
+    return t.denied
   }
   if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
-    return 'No microphone was found. Connect one or type your command.'
+    return t.notFound
   }
   if (name === 'NotReadableError' || name === 'TrackStartError') {
-    return 'Microphone is busy in another app. Close it or type your command.'
+    return t.busy
   }
   if (name === 'SecurityError') {
-    return 'Microphone requires HTTPS or localhost. Type your command instead.'
+    return t.insecure
   }
   if (name === 'AbortError') {
-    return 'Recording cancelled.'
+    return t.aborted
   }
-  return 'Could not start voice recording. Type your command instead.'
+  return t.fallback
 }
 
 export function normalizeTranscriptForDraft(text: string, maxLength = 500): string {

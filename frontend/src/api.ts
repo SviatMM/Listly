@@ -1,3 +1,6 @@
+import { getMessages } from './i18n.ts'
+import type { InterfaceLanguage } from './preferences'
+
 export type TaskList = { id: number; name: string }
 export type Fields = {
   title: string
@@ -317,14 +320,15 @@ function readDraft(
 
 export const fileTypes = '.jpg,.jpeg,.png,.webp,.pdf,.docx,.md,.json,.txt'
 
-export function fileSelectionError(files: File[]): string | null {
-  if (files.length > 3) return 'Choose up to three files.'
+export function fileSelectionError(files: File[], lang: InterfaceLanguage = 'en'): string | null {
+  const t = getMessages(lang).files
+  if (files.length > 3) return t.tooMany
   for (const file of files) {
     if (file.webkitRelativePath || !fileTypes.split(',').includes(file.name.slice(file.name.lastIndexOf('.')).toLowerCase()) ||
         file.name.length > 180 || file.name.startsWith('.') || /[/\\\x00-\x1f\u202a-\u202e]|(?:^|[._-])(?:secrets?|credentials?|passwords?|env)\b/i.test(file.name)) {
-      return 'Choose a non-sensitive JPG, PNG, WebP, PDF, DOCX, MD, JSON or TXT file.'
+      return t.invalidType
     }
-    if (!file.size || file.size > 5 * 1024 * 1024) return 'Each file must be non-empty and at most 5 MiB.'
+    if (!file.size || file.size > 5 * 1024 * 1024) return t.invalidSize
   }
   return null
 }

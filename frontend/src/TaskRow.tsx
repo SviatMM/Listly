@@ -1,6 +1,8 @@
 import { useRef, useState } from 'react'
 import type { Todo, TaskList } from './api'
+import { getMessages } from './i18n.ts'
 import { getListIcon, Icon } from './icons'
+import type { InterfaceLanguage } from './preferences'
 import { formatDisplayTime, formatShortDate, isOverdue, type NavView } from './taskViews'
 
 export function TaskRow({
@@ -11,6 +13,7 @@ export function TaskRow({
   use24,
   busy,
   recent,
+  lang = 'en',
   onComplete,
   onDelete,
 }: {
@@ -21,15 +24,17 @@ export function TaskRow({
   use24: boolean
   busy: boolean
   recent: boolean
+  lang?: InterfaceLanguage
   onComplete: (task: Todo, checkbox: HTMLInputElement) => void
   onDelete: (task: Todo, button: HTMLButtonElement) => void
 }) {
   const trigger = useRef<HTMLButtonElement>(null)
   const [menu, setMenu] = useState<'above' | 'below' | null>(null)
+  const t = getMessages(lang).row
   const inTrash = view === 'trash'
   const complete = task.status === 'done'
   const overdue = isOverdue(task, todayIso)
-  const listName = list?.name ?? 'Unknown list'
+  const listName = list?.name ?? t.unknownList
   const dueTimeLabel = task.due_time ? formatDisplayTime(task.due_time, use24) : ''
 
   const rowClass = [
@@ -52,8 +57,8 @@ export function TaskRow({
               disabled={complete || busy}
               aria-label={
                 complete
-                  ? `${task.title} completed (task ${task.id})`
-                  : `Mark ${task.title} complete (task ${task.id})`
+                  ? t.completedAria(task.title, task.id)
+                  : t.markCompleteAria(task.title, task.id)
               }
               onChange={event => onComplete(task, event.currentTarget)}
             />
@@ -80,18 +85,18 @@ export function TaskRow({
             <span>{dueTimeLabel}</span>
           </span>
         ) : (
-          <span className="task-cell task-cell-due is-empty" aria-label="No due time" />
+          <span className="task-cell task-cell-due is-empty" aria-label={t.noDueTime} />
         )
       ) : task.due_date ? (
         <span className={`task-cell task-cell-due${overdue ? ' is-overdue' : ''}`}>
           <Icon name={task.due_time ? 'clock' : 'calendar'} size={14} />
           <span>
-            {formatShortDate(task.due_date, todayIso)}{dueTimeLabel && ' · ' + dueTimeLabel}
+            {formatShortDate(task.due_date, todayIso, lang)}{dueTimeLabel && ' · ' + dueTimeLabel}
           </span>
-          {overdue && <span className="overdue-tag">Overdue</span>}
+          {overdue && <span className="overdue-tag">{t.overdue}</span>}
         </span>
       ) : (
-        <span className="task-cell task-cell-due is-empty" aria-label="No due date">
+        <span className="task-cell task-cell-due is-empty" aria-label={t.noDueDate}>
           —
         </span>
       )}
@@ -110,7 +115,7 @@ export function TaskRow({
             }
           }}>
           <button type="button" ref={trigger} disabled={busy} aria-expanded={!!menu}
-            aria-label={`Actions for ${task.title} (task ${task.id})`}
+            aria-label={t.actionsFor(task.title, task.id)}
             onClick={event => {
               event.currentTarget.focus()
               const row = event.currentTarget.closest('li')!
@@ -128,7 +133,7 @@ export function TaskRow({
                 if (trigger.current) onDelete(task, trigger.current)
               }}>
               <Icon name="trash" size={16} />
-              Move to Trash
+              {t.moveToTrash}
             </button>
           )}
         </div>

@@ -1,7 +1,9 @@
 import type { FormEvent, ReactEventHandler, RefObject } from 'react'
 import type { DeletePreview, TaskList, Todo } from './api'
 import { DatePickerRow, ListRowControl, TimePickerRow } from './DateTimeControls'
+import { getMessages } from './i18n.ts'
 import { Icon } from './icons'
+import type { InterfaceLanguage } from './preferences'
 import { formatDisplayTime, formatShortDate } from './taskViews'
 
 export type TaskDraft = {
@@ -22,6 +24,7 @@ export function CreateTaskDialog({
   use24,
   saving,
   formError,
+  lang = 'en',
   onDraftChange,
   onSubmit,
   onClose,
@@ -36,12 +39,14 @@ export function CreateTaskDialog({
   use24: boolean
   saving: boolean
   formError: string
+  lang?: InterfaceLanguage
   onDraftChange: (patch: Partial<TaskDraft>) => void
   onSubmit: (event: FormEvent<HTMLFormElement>) => void
   onClose: () => void
   onNativeClose: ReactEventHandler<HTMLDialogElement>
 }) {
-  const isDraftNotice = formError.startsWith('Draft restored.')
+  const t = getMessages(lang).dialog
+  const isDraftNotice = formError === t.draftRestored
 
   return (
     <dialog
@@ -55,11 +60,13 @@ export function CreateTaskDialog({
     >
       <form onSubmit={onSubmit} noValidate>
         <div className="dialog-header">
-          <h2 id="create-task-heading">{reviewTitle ? draft.dueDate ? 'Review task' : 'Review task title' : 'New task'}</h2>
+          <h2 id="create-task-heading">
+            {reviewTitle ? (draft.dueDate ? t.reviewTask : t.reviewTaskTitle) : t.newTask}
+          </h2>
           <button
             type="button"
             className="dialog-close"
-            aria-label="Close"
+            aria-label={t.close}
             disabled={saving}
             onClick={onClose}
           >
@@ -72,8 +79,8 @@ export function CreateTaskDialog({
               ref={titleRef}
               className="task-input-title"
               name="title"
-              aria-label="Title"
-              placeholder="Task title"
+              aria-label={t.titleAria}
+              placeholder={t.titlePlaceholder}
               value={draft.title}
               onChange={event => onDraftChange({ title: event.target.value })}
               required
@@ -81,8 +88,8 @@ export function CreateTaskDialog({
             <textarea
               className="task-input-desc"
               name="description"
-              aria-label="Description"
-              placeholder="Add a description…"
+              aria-label={t.descriptionAria}
+              placeholder={t.descriptionPlaceholder}
               rows={2}
               value={draft.description}
               onChange={event => onDraftChange({ description: event.target.value })}
@@ -92,12 +99,14 @@ export function CreateTaskDialog({
                 lists={lists}
                 value={draft.listId}
                 disabled={saving}
+                lang={lang}
                 onChange={listId => onDraftChange({ listId })}
               />
               <DatePickerRow
                 value={draft.dueDate}
                 todayIso={todayIso}
                 disabled={saving}
+                lang={lang}
                 onChange={dueDate => onDraftChange({ dueDate })}
               />
               <TimePickerRow
@@ -105,6 +114,7 @@ export function CreateTaskDialog({
                 value={draft.dueTime}
                 hasDate={Boolean(draft.dueDate)}
                 disabled={saving}
+                lang={lang}
                 onChange={dueTime => onDraftChange({ dueTime })}
               />
             </div>
@@ -116,10 +126,10 @@ export function CreateTaskDialog({
           </div>
           <div className="dialog-footer">
             <button type="button" className="secondary-button" disabled={saving} onClick={onClose}>
-              Cancel
+              {t.cancel}
             </button>
             <button type="submit" className="primary-button" disabled={saving}>
-              {saving ? 'Saving…' : 'Create task'}
+              {saving ? t.saving : t.createTask}
             </button>
           </div>
         </fieldset>
@@ -136,6 +146,7 @@ export function DeleteConfirmDialog({
   todayIso,
   use24,
   saving,
+  lang = 'en',
   onResolve,
 }: {
   dialogRef: RefObject<HTMLDialogElement | null>
@@ -145,8 +156,10 @@ export function DeleteConfirmDialog({
   todayIso: string
   use24: boolean
   saving: boolean
+  lang?: InterfaceLanguage
   onResolve: (accept: boolean) => void
 }) {
+  const t = getMessages(lang).dialog
   return (
     <dialog
       ref={dialogRef}
@@ -159,11 +172,11 @@ export function DeleteConfirmDialog({
       }}
     >
       <div className="dialog-header">
-        <h2 id="delete-heading">Move task to Trash?</h2>
+        <h2 id="delete-heading">{t.deleteHeading}</h2>
         <button
           type="button"
           className="dialog-close"
-          aria-label="Close"
+          aria-label={t.close}
           disabled={saving}
           onClick={() => onResolve(false)}
         >
@@ -173,19 +186,19 @@ export function DeleteConfirmDialog({
       <div className="dialog-body">
         <div id="delete-details">
           <p id="delete-description" className="delete-preview-title">
-            “{preview?.title}” <span className="delete-preview-id">· task #{preview?.id}</span>
+            “{preview?.title}” <span className="delete-preview-id">{t.deleteTaskId(preview?.id)}</span>
           </p>
           {task?.description && <p className="delete-preview-desc">{task.description}</p>}
           {task?.due_date && (
             <span className="delete-preview-due">
               <Icon name={task.due_time ? 'clock' : 'calendar'} size={14} />
-              {formatShortDate(task.due_date, todayIso)}
+              {formatShortDate(task.due_date, todayIso, lang)}
               {task.due_time ? ` · ${formatDisplayTime(task.due_time, use24)}` : ''}
             </span>
           )}
         </div>
         <p className="dialog-note">
-          Trash is read-only.
+          {t.trashReadOnly}
         </p>
       </div>
       <div className="dialog-footer">
@@ -196,7 +209,7 @@ export function DeleteConfirmDialog({
           disabled={saving}
           onClick={() => onResolve(false)}
         >
-          Cancel
+          {t.cancel}
         </button>
         <button
           type="button"
@@ -204,7 +217,7 @@ export function DeleteConfirmDialog({
           disabled={saving}
           onClick={() => onResolve(true)}
         >
-          {saving ? 'Working…' : 'Move to Trash'}
+          {saving ? t.working : t.moveToTrash}
         </button>
       </div>
     </dialog>

@@ -1,3 +1,6 @@
+import { getMessages } from './i18n.ts'
+import type { InterfaceLanguage } from './preferences'
+
 export type LatestRequestGuard = {
   start(): number
   isLatest(requestId: number): boolean
@@ -83,10 +86,11 @@ export function shouldRestoreCommandFocus(
   return !active.isConnected || Boolean(active.disabled)
 }
 
-export function formatRecoveryError(err: unknown, fallback: string): string {
+export function formatRecoveryError(err: unknown, fallback: string, lang: InterfaceLanguage = 'en'): string {
+  const t = getMessages(lang).status
   if (err instanceof TypeError) {
     if (err.message === 'Request timed out.' || /^Request failed \(\d+\)\.$/.test(err.message)) {
-      return `${err.message} Check the list before retrying.`
+      return t.checkListBeforeRetry(err.message)
     }
     return fallback
   }

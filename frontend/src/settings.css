@@ -33,13 +33,16 @@
   cursor: pointer;
   padding: 0 5px;
 }
-.model-select { position: relative; display: inline-flex; min-width: 0; }
+.model-select { position: relative; display: inline-flex; align-items: center; min-width: 0; }
 .settings .model-select select {
+  -webkit-appearance: none;
   appearance: none;
+  line-height: 34px;
   text-align-last: right;
   padding-right: 25px;
   text-overflow: ellipsis;
 }
+.settings .model-select select::picker-icon { display: none; }
 .model-select svg { position: absolute; right: 0; top: 50%; transform: translateY(-50%); pointer-events: none; }
 .settings #model-help { margin-top: 14px; font-size: 13px; }
 .settings input { width: 260px; cursor: text; }
@@ -78,7 +81,8 @@
   width: 18px;
   height: 18px;
   border-radius: 50%;
-  background: #f2f2f2;
+  background: #ffffff;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
 }
 .demo-switch[aria-checked=true] { background: var(--accent); }
 .demo-switch[aria-checked=true]::after { margin-left: auto; }
@@ -92,8 +96,8 @@
 .theme-options button[aria-pressed=true] { color: var(--ink); font-weight: 500; }
 .theme-preview { width: 98px; margin-bottom: 9px; border-radius: 11px; }
 [aria-pressed=true] .theme-preview { outline: 2px solid var(--accent); }
-.swatch { gap: 9px; padding: 6px 13px; border-radius: 18px; background: var(--bg-hover); min-width: 122px; }
-.swatch i { width: 16px; height: 16px; border-radius: 50%; }
+.swatch { gap: 9px; padding: 6px 13px; border-radius: 18px; background: var(--bg-hover); min-width: 122px; font-variant-numeric: tabular-nums; }
+.swatch i { width: 16px; height: 16px; border-radius: 50%; border: 1px solid var(--line-strong); }
 .light-code, [data-theme="Light"] .dark-code { display: none; }
 [data-theme="Light"] .light-code { display: inline; }
 @media (prefers-color-scheme: light) {
@@ -109,7 +113,7 @@
   .setting-value { max-width: 100%; flex-shrink: 1; }
   .setting-value input { width: 165px; }
   .setting-value select { max-width: 160px; }
-  .settings-segmented button { width: 54px; }
+  .settings-segmented button { width: 60px; }
   .theme-options { width: 100%; justify-content: space-between; gap: 10px; }
   .theme-options button { width: 30%; }
   .theme-preview { width: 100%; }

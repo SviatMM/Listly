@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent, type ReactEventHandler } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactEventHandler } from 'react'
 import {
   applyTaskAction,
   createTask,
@@ -21,7 +21,8 @@ import {
 } from './api'
 import { Settings } from './Settings'
 import { Calendar } from './Calendar'
-import { readPreferences, savePreferences, type Preferences } from './preferences'
+import { readPreferences, savePreferences, type Preferences } from './preferences.ts'
+import { getMessages } from './i18n.ts'
 import { Attachments } from './Attachments'
 import { TaskIsland } from './TaskIsland'
 import { TaskRow } from './TaskRow'
@@ -129,6 +130,8 @@ export function AppShell() {
   const [calendarWeek, setCalendarWeek] = useState<string>()
   const [calendarList, setCalendarList] = useState<number | null>(null)
   const [preferences, setPreferences] = useState(readPreferences)
+  const lang = preferences.language
+  const m = getMessages(lang)
   const [completion, setCompletion] = useState('')
   const settingsOpen = page !== 'Tasks' && page !== 'Calendar'
   const [settingsLoading, setSettingsLoading] = useState(false)
@@ -251,6 +254,13 @@ export function AppShell() {
     })
   }
 
+  useLayoutEffect(() => {
+    document.documentElement.dataset.theme = preferences.theme
+    document.documentElement.dataset.preset = preferences.preset
+    document.documentElement.lang = preferences.language
+    document.title = getMessages(preferences.language).appTitle
+  }, [preferences.theme, preferences.preset, preferences.language])
+
   function cancelVoice(silent = false) {
     const previousState = voiceState
     voiceActiveRef.current = false
@@ -263,7 +273,7 @@ export function AppShell() {
     setRecordingSeconds(0)
     if (!silent && previousState !== 'idle') {
       setError('')
-      hint(previousState === 'transcribing' ? 'Transcription cancelled.' : 'Recording cancelled.')
+      hint(previousState === 'transcribing' ? m.status.transcriptionCancelled : m.status.recordingCancelled)
       setNoticeAction(null)
       focusCommandLater()
     }
@@ -312,18 +322,14 @@ export function AppShell() {
               ? task.deleted_at !== null
               : task.deleted_at === null && task.status === expected.state)
           if (!verified) {
-            setError(
-              'The server response did not match the current task state. Reload to check before trying again.',
-            )
+            setError(m.status.snapshotMismatch)
             return false
           }
         }
         return true
       },
       onError: () => {
-        setError(
-          'The server response could not be verified. Reload the task list before trying this action again.',
-        )
+        setError(m.status.snapshotUnverified)
       },
     })
   }
@@ -340,7 +346,7 @@ export function AppShell() {
     } catch (err) {
       if (!settingsGuard.current.isLatest(requestId)) return
       if (surfaceError) {
-        setSettingsError(err instanceof Error && err.message ? err.message : 'Could not load settings.')
+        setSettingsError(err instanceof Error && err.message ? err.message : m.settings.couldNotLoad)
       }
     } finally {
       if (settingsGuard.current.isLatest(requestId)) {
@@ -486,7 +492,11 @@ export function AppShell() {
   function changePreference(patch: Partial<Preferences>) {
     const next = { ...preferences, ...patch }
     setPreferences(next)
-    setSettingsNotice(savePreferences(next) ? '' : 'Browser storage unavailable. Changes apply until reload.')
+    if (patch.language && patch.language !== preferences.language) {
+      clearNotice()
+      setError('')
+    }
+    setSettingsNotice(savePreferences(next) ? '' : getMessages(next.language).settings.storageUnavailable)
   }
 
   async function saveServerSettings(patch: SettingsUpdate): Promise<boolean> {
@@ -502,19 +512,15 @@ export function AppShell() {
       setSettings(updated)
       setData(current => current && { ...current, mode: updated.action_mode })
       const synced = await refresh()
-      const baseMessage = patch.clear_api_key
-        ? 'Saved API key removed from the server.'
-        : 'Settings saved on the server.'
-      const message = synced
-        ? baseMessage
-        : `${baseMessage} Reload the list to refresh the current mode.`
+      const baseMessage = patch.clear_api_key ? m.settings.keyRemoved : m.settings.savedOnServer
+      const message = synced ? baseMessage : m.settings.savedReloadHint(baseMessage)
       setSettingsNotice(message)
       return true
     } catch (err) {
       setSettingsError(
         err instanceof Error && err.message.trim()
           ? err.message.trim()
-          : 'Could not save settings.',
+          : m.settings.couldNotSave,
       )
       return false
     } finally {
@@ -541,7 +547,7 @@ export function AppShell() {
     const currentLists = data?.lists ?? []
     pendingCreation.current = null
     if (hasUnconfirmedDraft) {
-      setFormError('Draft restored. Check the list for this task before retrying.')
+      setFormError(m.dialog.draftRestored)
     } else {
       setFormError('')
       setDraft(makeEmptyDraft(getDefaultListId(currentLists), ''))
@@ -581,11 +587,11 @@ export function AppShell() {
     const time = draft.dueTime
 
     if (!trimmedTitle) {
-      setFormError('Enter a task title.')
+      setFormError(m.dialog.enterTitle)
       titleRef.current?.focus()
       return
     }
-    const invalidTime = timeError(time, Boolean(trimmedDate))
+    const invalidTime = timeError(time, Boolean(trimmedDate), lang)
     if (invalidTime) {
       setFormError(invalidTime)
       return
@@ -634,10 +640,10 @@ export function AppShell() {
           setView(`list:${result.list_id}`)
         }
         setRecent(result.id)
-        if (settingsOpen) hint('Task created.')
-        else setNotice('Task created.')
+        if (settingsOpen) hint(m.status.taskCreated)
+        else setNotice(m.status.taskCreated)
         setNoticeAction(page === 'Tasks' ? null : {
-          label: 'View in Tasks', targetView: `list:${result.list_id}`, highlightId: result.id,
+          label: m.status.viewInTasks, targetView: `list:${result.list_id}`, highlightId: result.id,
         })
       }
     } catch (err) {
@@ -645,11 +651,11 @@ export function AppShell() {
         setHasUnconfirmedDraft(true)
         pendingFocus.current = 'form'
         formDialog.current?.close('unconfirmed')
-        setNotice('Save could not be confirmed. Check the list before retrying. Add task reopens your draft.')
+        setNotice(m.dialog.saveUncertain)
         setNoticeAction(null)
         await refresh()
       } else {
-        setFormError(err instanceof Error ? err.message : 'Could not save task.')
+        setFormError(err instanceof Error ? err.message : m.dialog.couldNotSave)
       }
     } finally {
       setSaving(false)
@@ -658,14 +664,14 @@ export function AppShell() {
 
   async function recover(err: unknown, fallback: string) {
     const refreshed = await refresh()
-    const message = formatRecoveryError(err, fallback)
-    setError(refreshed ? message : `${message} Reload the list before retrying.`)
+    const message = formatRecoveryError(err, fallback, lang)
+    setError(refreshed ? message : m.status.reloadBeforeRetry(message))
   }
 
   async function showCompletion(id: number, listId: number, unchanged: boolean): Promise<boolean> {
     if (!await refresh({ id, listId, state: 'done' })) return false
     setTodayCompletedOpen(true)
-    setCompletion(unchanged ? 'Task was already completed.' : 'Task completed.')
+    setCompletion(unchanged ? m.status.taskAlreadyCompleted : m.status.taskCompleted)
     return true
   }
 
@@ -687,15 +693,15 @@ export function AppShell() {
     if (busy || voiceActiveRef.current || voiceState !== 'idle' || !commandList || pendingDelete) return
     if (!pendingClarify) clearNotice()
     if (mode === 'mock') {
-      hint('Dictation is off in Demo. Type a command or configure Live in Settings.')
+      hint(m.status.dictationOffDemo)
       return
     }
     if (mode !== 'live' || !settings?.stt_ready) {
-      hint('Set the API key in AI and save a speech model in Voice.')
+      hint(m.status.configureStt)
       return
     }
     if (!isVoiceSupported()) {
-      islandError('Voice recording is not supported in this browser. Type your command instead.')
+      islandError(m.status.voiceUnsupported)
       focusCommandLater()
       return
     }
@@ -706,7 +712,7 @@ export function AppShell() {
     voiceListIdRef.current = capturedListId
     setVoiceState('requesting')
     setRecordingSeconds(0)
-    hint('Requesting microphone access…', false, true)
+    hint(m.status.requestingMic, false, true)
 
     let stream: MediaStream
     try {
@@ -716,7 +722,7 @@ export function AppShell() {
       voiceActiveRef.current = false
       voiceListIdRef.current = null
       setVoiceState('idle')
-      islandError(describeMicError(err))
+      islandError(describeMicError(err, lang))
       focusCommandLater()
       return
     }
@@ -744,7 +750,7 @@ export function AppShell() {
       voiceActiveRef.current = false
       voiceListIdRef.current = null
       setVoiceState('idle')
-      islandError(describeMicError(err))
+      islandError(describeMicError(err, lang))
       focusCommandLater()
       return
     }
@@ -765,7 +771,7 @@ export function AppShell() {
       voiceListIdRef.current = null
       setVoiceState('idle')
       setRecordingSeconds(0)
-      islandError('Voice recording failed. Try again or type your command.')
+      islandError(m.status.recordingFailed)
       focusCommandLater()
     }
 
@@ -783,7 +789,7 @@ export function AppShell() {
         voiceActiveRef.current = false
         voiceListIdRef.current = null
         setVoiceState('idle')
-        islandError('No speech detected. Try again or type your command.')
+        islandError(m.status.noSpeech)
         focusCommandLater()
         return
       }
@@ -791,7 +797,7 @@ export function AppShell() {
         voiceActiveRef.current = false
         voiceListIdRef.current = null
         setVoiceState('idle')
-        islandError('Audio clip is too large (max 5 MB). Try a shorter command.')
+        islandError(m.status.audioTooLarge)
         focusCommandLater()
         return
       }
@@ -799,7 +805,7 @@ export function AppShell() {
       const abortController = new AbortController()
       voiceAbortRef.current = abortController
       setVoiceState('transcribing')
-      hint('Transcribing audio…', false, true)
+      hint(m.status.transcribingAudio, false, true)
 
       const speechLang = settings?.speech_language && settings.speech_language !== 'auto'
         ? settings.speech_language
@@ -814,10 +820,10 @@ export function AppShell() {
           if (!voiceGuard.current.isLatest(requestId)) return
           const cleaned = normalizeTranscriptForDraft(transcript)
           if (!cleaned) {
-            throw new Error('No speech detected. Try again or type your command.')
+            throw new Error(m.status.noSpeech)
           }
           setCommand(cleaned)
-          hint('Transcript ready. Review and press Send.', false, true)
+          hint(m.status.transcriptReady, false, true)
           setNoticeAction(null)
         } catch (err) {
           if (!voiceGuard.current.isLatest(requestId)) return
@@ -825,10 +831,10 @@ export function AppShell() {
           if (err instanceof DOMException && err.name === 'AbortError') return
           islandError(
             err instanceof TypeError && err.message === 'Request timed out.'
-              ? 'Speech transcription timed out. Try again or type your command.'
+              ? m.status.sttTimedOut
               : err instanceof Error && err.message.trim()
                 ? err.message.trim()
-                : 'Could not transcribe audio. Try again or type your command.',
+                : m.status.sttFailed,
           )
         } finally {
           if (voiceAbortRef.current === abortController) {
@@ -850,7 +856,7 @@ export function AppShell() {
       voiceActiveRef.current = false
       voiceListIdRef.current = null
       setVoiceState('idle')
-      islandError(describeMicError(err))
+      islandError(describeMicError(err, lang))
       focusCommandLater()
       return
     }
@@ -863,7 +869,7 @@ export function AppShell() {
         voiceListIdRef.current = null
         setVoiceState('idle')
         setRecordingSeconds(0)
-        islandError('Microphone disconnected. Try again or type your command.')
+        islandError(m.status.micDisconnected)
         focusCommandLater()
       }
       if (track.readyState === 'ended') {
@@ -875,7 +881,7 @@ export function AppShell() {
 
     setVoiceState('recording')
     setRecordingSeconds(0)
-    hint('Listening… Press Stop to transcribe or Escape to cancel.', false, true)
+    hint(m.status.listeningHint, false, true)
     const startedAt = Date.now()
     voiceTimerRef.current = window.setInterval(() => {
       if (!voiceGuard.current.isLatest(requestId)) {
@@ -920,19 +926,19 @@ export function AppShell() {
     pendingFocus.current = 'command'
     try {
       if (files.length && mode !== 'live') {
-        hint('Switch to Live in Settings to send files.')
+        hint(m.status.switchLiveFiles)
         return
       }
       if (files.length && hasUnconfirmedDraft) {
-        hint('Finish or cancel the open task draft first.')
+        hint(m.status.finishOpenDraft)
         return
       }
       if (!choice && mode === 'live' && settings && !settings.llm_ready) {
-        hint('Set the API key and command model in Settings → AI.')
+        hint(m.status.configureLlm)
         return
       }
       if (choice && (!choices?.action || !currentCandidate(choice))) {
-        throw new Error('The list changed. Check the tasks and send the command again.')
+        throw new Error(m.status.listChangedRetry)
       }
       const localDate = getLocalIsoDate()
       const result = choice && choices?.action
@@ -941,7 +947,7 @@ export function AppShell() {
         : await sendCommand(listId, submittedText, undefined, localDate, activeClarify)
       if (result.kind === 'draft') {
         if (hasUnconfirmedDraft) {
-          islandError('Finish or cancel the open task draft first.')
+          islandError(m.status.finishOpenDraft)
           return
         }
         setFormError('')
@@ -951,14 +957,16 @@ export function AppShell() {
       }
       if (result.kind === 'clarify') {
         setChoices(result)
-        const uk = /[\u0400-\u04ff]/.test(submittedText) ||
+        const uk = lang === 'uk' ||
+          /[\u0400-\u04ff]/.test(submittedText) ||
           /[\u0400-\u04ff]/.test(activeClarify?.previous_command ?? '') ||
           (!submittedText && settings?.speech_language === 'uk')
+        const clarifyMessages = getMessages(uk ? 'uk' : 'en').status
         const fallback = result.candidates.length
-          ? (uk ? 'Яку саме задачу ви маєте на увазі?' : 'Which task did you mean?')
+          ? clarifyMessages.clarifyCandidates
           : files.length
-            ? (uk ? 'Яку саме задачу створити з цього файлу?' : 'Which single task should be drafted from this file?')
-            : (uk ? 'Уточніть, будь ласка, яку одну задачу чи час ви маєте на увазі?' : 'Could you clarify which single task, action, or time you meant?')
+            ? clarifyMessages.clarifyFiles
+            : clarifyMessages.clarifyGeneral
         const question = result.question ?? fallback
         const nextClarify = nextPendingClarify({
           mode,
@@ -991,8 +999,8 @@ export function AppShell() {
         }
         if (await refresh({ id: result.id, listId, state: 'open' })) {
           setRecent(result.id)
-          hint('Task created.')
-          setNoticeAction({ label: 'View in ' + targetList.name, targetView: `list:${listId}`, highlightId: result.id })
+          hint(m.status.taskCreated)
+          setNoticeAction({ label: m.status.viewInList(targetList.name), targetView: `list:${listId}`, highlightId: result.id })
           setCommand('')
         }
       } else if (await showCompletion(result.id, listId, result.kind === 'unchanged')) {
@@ -1000,12 +1008,12 @@ export function AppShell() {
       }
     } catch (err) {
       if (files.length) {
-        islandError(err instanceof TypeError ? 'Could not verify the file suggestion. No task was created.'
-          : err instanceof Error ? err.message : 'Could not process files.')
+        islandError(err instanceof TypeError ? m.status.fileUnverified
+          : err instanceof Error ? err.message : m.status.fileFailed)
         return
       }
       await refresh()
-      islandError(formatRecoveryError(err, 'Command result uncertain. Check the list before retrying.'))
+      islandError(formatRecoveryError(err, m.status.commandUncertain, lang))
     } finally {
       commandInFlightRef.current = false
       setSaving(false)
@@ -1027,7 +1035,7 @@ export function AppShell() {
       }
       await showCompletion(task.id, task.list_id, result.kind === 'unchanged')
     } catch (err) {
-      await recover(err, 'Completion could not be confirmed. Check Completed before retrying.')
+      await recover(err, m.status.completeUncertain)
     } finally {
       setSaving(false)
     }
@@ -1049,7 +1057,7 @@ export function AppShell() {
       }
       setPendingDelete(result)
     } catch (err) {
-      await recover(err, 'Could not verify the task for deletion.')
+      await recover(err, m.status.deleteVerifyFailed)
     } finally {
       setSaving(false)
     }
@@ -1068,7 +1076,7 @@ export function AppShell() {
       confirmDialog.current?.close()
       setPendingDelete(undefined)
       if (!accept) {
-        setNotice('Delete cancelled.')
+        setNotice(m.status.deleteCancelled)
         return
       }
       if (
@@ -1084,9 +1092,9 @@ export function AppShell() {
       if (verified) {
         if (fromCommand) setCommand('')
         setRecent(preview.id)
-        setNotice('Task moved to Trash.')
+        setNotice(m.status.taskMovedToTrash)
         setNoticeAction({
-          label: 'View in Trash',
+          label: m.status.viewInTrash,
           targetView: 'trash',
           highlightId: preview.id,
         })
@@ -1094,7 +1102,7 @@ export function AppShell() {
     } catch (err) {
       confirmDialog.current?.close()
       setPendingDelete(undefined)
-      await recover(err, 'Could not confirm the result. Check Trash before retrying.')
+      await recover(err, m.status.deleteUncertain)
     } finally {
       setSaving(false)
     }
@@ -1116,12 +1124,12 @@ export function AppShell() {
   const pendingDeleteTask = pendingDelete ? todos.find(task => task.id === pendingDelete.id) : undefined
 
   const archive = inTrash || view === 'completed'
-  const heading = inTrash ? 'Trash' : view === 'completed' ? 'Completed' : activeList?.name ?? 'My List'
+  const heading = inTrash ? m.nav.trash : view === 'completed' ? m.nav.completed : activeList?.name ?? m.nav.myList
   const count = inTrash ? counts.trash : counts.completed
   const subtitle = archive
-    ? `${count} ${count === 1 ? 'task' : 'tasks'}${inTrash ? ' in Trash (read-only)' : ''}`
-    : formatHeaderDate(todayIso)
-  const stream = page !== 'Tasks' || archive ? null : selectTaskStream(todos, view, todayIso)
+    ? (inTrash ? m.workspace.trashSubtitle(count) : m.workspace.completedSubtitle(count))
+    : formatHeaderDate(todayIso, lang)
+  const stream = page !== 'Tasks' || archive ? null : selectTaskStream(todos, view, todayIso, lang)
   const flatTasks = page === 'Tasks' && archive ? todos.filter(task => viewIncludesTask(task, view)) : null
 
   function taskRows(tasks: Todo[]) {
@@ -1135,6 +1143,7 @@ export function AppShell() {
         use24={preferences.use24}
         busy={busy}
         recent={recent === task.id}
+        lang={lang}
         onComplete={complete}
         onDelete={startDelete}
       />
@@ -1142,7 +1151,7 @@ export function AppShell() {
   }
 
   return (
-    <div data-theme={preferences.theme} className={collapsed ? 'app collapsed' : 'app'} onKeyDown={event => {
+    <div data-theme={preferences.theme} data-preset={preferences.preset} className={collapsed ? 'app collapsed' : 'app'} onKeyDown={event => {
       if (
         event.key !== 'Escape' ||
         event.defaultPrevented ||
@@ -1167,11 +1176,12 @@ export function AppShell() {
         settingsTrigger.current?.focus()
       }
     }}>
-      <TopBar collapsed={collapsed} toggle={() => setCollapsed(!collapsed)}>
+      <TopBar collapsed={collapsed} toggle={() => setCollapsed(!collapsed)} lang={lang}>
         <TaskIsland inputRef={commandInput} cancelButtonRef={cancelVoiceButton} stopButtonRef={stopVoiceButton} text={command} listName={commandList?.name}
           busy={busy} mode={mode} sttReady={settings?.stt_ready}
           voiceState={voiceState}
           recordingSeconds={recordingSeconds}
+          lang={lang}
           onEdit={text => {
             setCommand(text)
             if (!text.trim()) {
@@ -1188,7 +1198,7 @@ export function AppShell() {
           drawer={(files.length > 0 || feedback) ? (
             <>
               {files.length > 0 && (
-                <Attachments files={files} live={mode === 'live'} busy={busy || voiceState !== 'idle'}
+                <Attachments files={files} live={mode === 'live'} busy={busy || voiceState !== 'idle'} lang={lang}
                   remove={index => {
                     setFiles(files.filter((_, i) => i !== index))
                     clearNotice()
@@ -1201,7 +1211,7 @@ export function AppShell() {
                   <button
                     type="button"
                     className="island-note-close"
-                    aria-label="Dismiss message"
+                    aria-label={m.workspace.dismissMessage}
                     onClick={() => {
                       clearNotice()
                       commandInput.current?.focus()
@@ -1216,14 +1226,14 @@ export function AppShell() {
           onAttach={selection => {
             clearNotice()
             const next = [...files, ...selection]
-            const problem = fileSelectionError(next)
+            const problem = fileSelectionError(next, lang)
             if (problem) islandError(problem)
             else setFiles(next)
             commandInput.current?.focus()
           }}
           onSendHint={() => {
-            if (mode === 'live') hint('Click Send to upload attached files.')
-            else hint('Switch to Live in Settings to send files.')
+            if (mode === 'live') hint(m.status.clickSendFiles)
+            else hint(m.status.switchLiveFiles)
           }}
           onSend={() => void runCommand()}
           onStartVoice={() => void startVoice()}
@@ -1233,7 +1243,7 @@ export function AppShell() {
       <div className="shell-body">
         <TaskNavigation lists={lists} counts={counts} busy={busy} view={view}
           selectView={selectView} page={page} navigate={navigate} settingsTrigger={settingsTrigger}
-          calendarList={calendarTarget?.id ?? null} filterCalendar={id => {
+          calendarList={calendarTarget?.id ?? null} lang={lang} filterCalendar={id => {
             if (voiceState !== 'idle') cancelVoice(true)
             voiceListIdRef.current = null
             clearNotice()
@@ -1251,7 +1261,7 @@ export function AppShell() {
                 <p className="workspace-subtitle">{subtitle}</p>
               </div>
               {!inTrash && (
-                <button disabled aria-label="Filter" title="Filter unavailable" className="filter">
+                <button disabled aria-label={m.workspace.filter} title={m.workspace.filterUnavailable} className="filter">
                   <Icon name="filter" size={19} />
                 </button>
               )}
@@ -1264,13 +1274,13 @@ export function AppShell() {
                   disabled={!lists.length || busy}
                 >
                   <Icon name="plus" size={16} />
-                  Add task
+                  {m.workspace.addTask}
                 </button>
               )}
             </header>}
 
             <div className="status-bar" role="status" aria-live="polite">
-              <span>{settingsOpen || feedback ? '' : notice || (saving ? 'Working…' : loading ? 'Loading tasks…' : '')}</span>
+              <span>{settingsOpen || feedback ? '' : notice || (saving ? m.workspace.working : loading ? m.workspace.loadingTasks : '')}</span>
               {noticeAction && !settingsOpen && (
                 <button
                   type="button"
@@ -1290,16 +1300,16 @@ export function AppShell() {
             </div>
 
             {choices && choices.candidates.length > 0 && (
-              <div className="command-choices" role="group" aria-label="Choose a task">
+              <div className="command-choices" role="group" aria-label={m.workspace.chooseTask}>
                 {choices.candidates.map(candidate => {
                   const task = currentCandidate(candidate)
-                  if (!task || !commandList) return <span key={candidate.id}>Task changed. Reload the list.</span>
+                  if (!task || !commandList) return <span key={candidate.id}>{m.workspace.taskChangedReload}</span>
                   return <button type="button" key={candidate.id} className="status-action" disabled={busy}
                     onClick={() => void runCommand(candidate)}>
-                    {choices.action === 'delete_todo' ? 'Move to Trash' : 'Complete'} · {describeCandidate(task, commandList.name, todayIso, preferences.use24)}
+                    {choices.action === 'delete_todo' ? m.workspace.moveToTrash : m.workspace.complete} · {describeCandidate(task, commandList.name, todayIso, preferences.use24, lang)}
                   </button>
                 })}
-                <button type="button" className="status-action" onClick={cancelChoices}>Cancel</button>
+                <button type="button" className="status-action" onClick={cancelChoices}>{m.workspace.cancel}</button>
               </div>
             )}
 
@@ -1312,13 +1322,13 @@ export function AppShell() {
                   disabled={isReloadDisabled(loading, saving)}
                   onClick={() => void refresh()}
                 >
-                  Reload
+                  {m.workspace.reload}
                 </button>
               </div>
             )}
 
             {page === 'Calendar' && <Calendar todos={todos} today={todayIso} anchor={calendarWeek} setAnchor={setCalendarWeek}
-              listId={calendarTarget?.id ?? null} use24={preferences.use24} />}
+              listId={calendarTarget?.id ?? null} use24={preferences.use24} lang={lang} />}
             {settingsOpen && <Settings tab={page} settings={settings} busy={busy || voiceState !== 'idle'}
               loading={settingsLoading} error={settingsError} notice={settingsNotice}
               lists={lists} defaultList={defaultList ?? lists[0]} preferences={preferences}
@@ -1327,16 +1337,16 @@ export function AppShell() {
 
             {data && stream && (
               <>
-                <section className="task-section dated" aria-label="Today">
+                <section className="task-section dated" aria-label={m.workspace.today}>
                   <div className="columns">
-                    <h2 className="columns-title">Today <span className="section-count">{stream.today.length}</span></h2>
-                    <span className="columns-col">List</span>
-                    <span className="columns-col">Due time</span>
+                    <h2 className="columns-title">{m.workspace.today} <span className="section-count">{stream.today.length}</span></h2>
+                    <span className="columns-col">{m.workspace.listCol}</span>
+                    <span className="columns-col">{m.workspace.dueTimeCol}</span>
                   </div>
                   {stream.today.length
                     ? <ul className="task-list">{taskRows(stream.today)}</ul>
                     : <p className="workspace-subtitle">
-                        {stream.completedToday.length ? 'No open tasks for today' : 'Nothing scheduled for today'}
+                        {stream.completedToday.length ? m.workspace.noOpenToday : m.workspace.nothingToday}
                       </p>}
                 </section>
 
@@ -1348,24 +1358,24 @@ export function AppShell() {
                 ))}
 
                 {stream.overdue.length > 0 && (
-                  <section className="task-section" aria-label="Overdue">
-                    <h2 className="group-header">Overdue</h2>
+                  <section className="task-section" aria-label={m.workspace.overdue}>
+                    <h2 className="group-header">{m.workspace.overdue}</h2>
                     <ul className="task-list">{taskRows(stream.overdue)}</ul>
                   </section>
                 )}
                 {stream.undated.length > 0 && (
-                  <section className="task-section" aria-label="No due date">
-                    <h2 className="group-header">No due date</h2>
+                  <section className="task-section" aria-label={m.workspace.noDueDate}>
+                    <h2 className="group-header">{m.workspace.noDueDate}</h2>
                     <ul className="task-list">{taskRows(stream.undated)}</ul>
                   </section>
                 )}
                 {stream.completedToday.length > 0 && (
-                  <section className="task-section dated" aria-label="Completed tasks for today">
+                  <section className="task-section dated" aria-label={m.workspace.completedTodayAria}>
                     <button type="button" className="section-toggle group-header"
                       aria-expanded={todayCompletedOpen} aria-controls="today-completed-list"
                       onClick={() => setTodayCompletedOpen(prev => !prev)}>
                       <Icon name={todayCompletedOpen ? 'chevronDown' : 'chevronRight'} size={15} />
-                      Completed today
+                      {m.workspace.completedToday}
                       <span className="section-count">{stream.completedToday.length}</span>
                     </button>
                     <ul id="today-completed-list" className="task-list" hidden={!todayCompletedOpen}>
@@ -1383,8 +1393,8 @@ export function AppShell() {
                     <span>{heading}</span>
                     <span className="section-count">{flatTasks.length}</span>
                   </div>
-                  <span className="columns-col">List</span>
-                  <span className="columns-col">Due</span>
+                  <span className="columns-col">{m.workspace.listCol}</span>
+                  <span className="columns-col">{m.workspace.dueCol}</span>
                   {!inTrash && <span aria-hidden="true" />}
                 </div>
                 {flatTasks.length > 0 ? (
@@ -1394,7 +1404,7 @@ export function AppShell() {
                 ) : (
                   <EmptyState
                     icon={inTrash ? 'trash' : 'checkCircle'}
-                    title={inTrash ? 'Trash is empty' : 'No completed tasks'}
+                    title={inTrash ? m.workspace.trashEmpty : m.workspace.noCompleted}
                   />
                 )}
               </section>
@@ -1413,6 +1423,7 @@ export function AppShell() {
         use24={preferences.use24}
         saving={saving}
         formError={formError}
+        lang={lang}
         onDraftChange={updateDraft}
         onSubmit={submit}
         onClose={closeForm}
@@ -1427,6 +1438,7 @@ export function AppShell() {
         todayIso={todayIso}
         use24={preferences.use24}
         saving={saving}
+        lang={lang}
         onResolve={accept => void finishDelete(accept)}
       />
     </div>

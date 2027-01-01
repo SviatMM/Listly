@@ -1,4 +1,6 @@
 import type { SettingsUpdate, SpeechLanguage } from './api'
+import { getMessages } from './i18n.ts'
+import type { InterfaceLanguage } from './preferences'
 
 export const commandModels = [
   { id: 'gpt-6-luna', label: 'GPT-6 Luna' },
@@ -16,10 +18,11 @@ export function modelChoice(voice: boolean, saved: string | null) {
 }
 
 export const MAX_INSTRUCTIONS = 500
-export function instructionsError(text: string): string | null {
-  if (Array.from(text).length > MAX_INSTRUCTIONS) return 'Use up to 500 characters for instructions.'
+export function instructionsError(text: string, lang: InterfaceLanguage = 'en'): string | null {
+  const t = getMessages(lang).settings
+  if (Array.from(text).length > MAX_INSTRUCTIONS) return t.instructionsTooLong
   if (/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\x85\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff\ud800-\udfff]/u.test(text)) {
-    return 'Remove hidden control characters from instructions.'
+    return t.instructionsControlChars
   }
   return null
 }
@@ -32,18 +35,19 @@ export type SettingsDraft = {
   sttModel: string
 }
 
-export function validateSettingsDraft(draft: SettingsDraft): string | null {
+export function validateSettingsDraft(draft: SettingsDraft, lang: InterfaceLanguage = 'en'): string | null {
+  const t = getMessages(lang).settings
   const key = draft.apiKey.trim()
   if (key && !PRINTABLE_ASCII_PATTERN.test(key)) {
-    return 'API key must use printable ASCII characters without spaces.'
+    return t.invalidApiKeyChars
   }
   const model = draft.modelName.trim()
   if (model && !commandModels.some(option => option.id === model)) {
-    return 'Choose a command model from the list.'
+    return t.chooseCommandModel
   }
   const stt = draft.sttModel.trim()
   if (stt && !speechModels.some(option => option.id === stt)) {
-    return 'Choose a speech-to-text model from the list.'
+    return t.chooseSttModel
   }
   return null
 }

@@ -1,25 +1,29 @@
 import { useEffect, useRef } from 'react'
 import type { Todo } from './api'
+import { getMessages } from './i18n.ts'
 import { Icon } from './icons'
+import type { InterfaceLanguage } from './preferences'
 import { addDaysIso, formatDisplayTime, formatHeaderDate, selectWeek } from './taskViews'
 import './calendar.css'
-
-const weekdays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
 
 function hourLabel(hour: number, use24: boolean) {
   if (use24) return String(hour).padStart(2, '0') + ':00'
   return (hour % 12 || 12) + (hour < 12 ? ' AM' : ' PM')
 }
 
-export function Calendar({ todos, today, listId, use24, anchor, setAnchor }: {
+export function Calendar({ todos, today, listId, use24, anchor, setAnchor, lang = 'en' }: {
   todos: Todo[]
   today: string
   listId: number | null
   use24: boolean
   anchor?: string
   setAnchor: (date?: string) => void
+  lang?: InterfaceLanguage
 }) {
-  const week = selectWeek(todos, anchor ?? today, listId)
+  const m = getMessages(lang)
+  const t = m.calendar
+  const weekdays = m.dates.weekdaysCal
+  const week = selectWeek(todos, anchor ?? today, listId, lang)
   const grid = useRef<HTMLDivElement>(null)
   const current = week.days.findIndex(day => day.date === today)
   useEffect(() => {
@@ -40,24 +44,24 @@ export function Calendar({ todos, today, listId, use24, anchor, setAnchor }: {
   }
 
   return (
-    <section aria-label="Weekly calendar">
+    <section aria-label={t.sectionAria}>
       <header className="workspace-header week-header">
         <div className="workspace-title-block" aria-live="polite">
           <h1 tabIndex={-1}>{week.title}</h1>
-          <p className="workspace-subtitle">Week {week.number} · {week.year}</p>
+          <p className="workspace-subtitle">{t.weekSubtitle(week.number, week.year)}</p>
         </div>
         <button type="button" className="secondary-button" onClick={() => {
           setAnchor(undefined)
           grid.current?.querySelector('[aria-current="date"]')?.scrollIntoView({ block: 'nearest', inline: 'center' })
-        }}>Today</button>
-        <button type="button" aria-label="Previous week" onClick={() => setAnchor(addDaysIso(week.start, -7))}>
+        }}>{t.today}</button>
+        <button type="button" aria-label={t.previousWeek} onClick={() => setAnchor(addDaysIso(week.start, -7))}>
           <Icon name="chevronLeft" />
         </button>
-        <button type="button" aria-label="Next week" onClick={() => setAnchor(addDaysIso(week.start, 7))}>
+        <button type="button" aria-label={t.nextWeek} onClick={() => setAnchor(addDaysIso(week.start, 7))}>
           <Icon name="chevronRight" />
         </button>
       </header>
-      <div className="week-scroll" ref={grid} role="region" aria-label="Deadlines by day" tabIndex={0}>
+      <div className="week-scroll" ref={grid} role="region" aria-label={t.deadlinesByDay} tabIndex={0}>
         <div className="week-grid">
           <div className="week-band week-days">
             <span />
@@ -69,9 +73,9 @@ export function Calendar({ todos, today, listId, use24, anchor, setAnchor }: {
           </div>
           {week.hasAllDay && (
             <div className="week-band all-day">
-              <span>All day</span>
+              <span>{t.allDay}</span>
               {week.days.map(day => (
-                <ul aria-label={formatHeaderDate(day.date) + ', all day'} key={day.date}>
+                <ul aria-label={t.allDayAria(formatHeaderDate(day.date, lang))} key={day.date}>
                   {day.allDay.map(task => card(task))}
                 </ul>
               ))}
@@ -84,7 +88,7 @@ export function Calendar({ todos, today, listId, use24, anchor, setAnchor }: {
             {week.days.map(day => {
               let bottom = 0
               return (
-                <ul aria-label={formatHeaderDate(day.date)} key={day.date}>
+                <ul aria-label={formatHeaderDate(day.date, lang)} key={day.date}>
                   {day.timed.map(({ task, minutes }) => {
                     // 36 px per hour. Stack close deadlines only in their own day.
                     const top = Math.max(bottom, (minutes - week.hours[0] * 60) * 0.6)

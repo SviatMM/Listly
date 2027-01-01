@@ -37,8 +37,53 @@
   color: var(--ink);
 }
 
-.app[data-theme="Light"] { color-scheme: light; }
-.app[data-theme="System"] { color-scheme: light dark; }
+:root[data-theme="Light"], .app[data-theme="Light"] { color-scheme: light; }
+:root[data-theme="System"], .app[data-theme="System"] { color-scheme: light dark; }
+:root[data-theme="Dark"], .app[data-theme="Dark"] { color-scheme: dark; }
+
+:root[data-preset="paper"], .app[data-preset="paper"] {
+  --panel: light-dark(#f2eee6, #1f1c19);
+  --bg-shell: light-dark(#eae4d9, #24211d);
+  --bg-canvas: light-dark(#faf8f4, #161412);
+  --bg-surface: light-dark(#fcfbf8, #2a2622);
+  --bg-active: light-dark(#dcd4c5, #3b3630);
+  --bg-hover: light-dark(#e5ded1, #312d28);
+  --bg-field: light-dark(#efeae0, #1a1715);
+  --ink: light-dark(#26211c, #f2ede6);
+  --ink-2: light-dark(#574e45, #bdb4a8);
+  --ink-3: light-dark(#6b6156, #9b9184);
+  --line: light-dark(#d9d0c3, #342f2a);
+  --line-strong: light-dark(#c7bcac, #413b34);
+  --accent: light-dark(#9e5224, #ad5b29);
+  --accent-hover: light-dark(#8a451c, #bd6834);
+  --accent-ink: #ffffff;
+  --focus-ring: light-dark(#3b332b, #d8cec0);
+  --status-ink: light-dark(#8b451c, #f0b084);
+  --status-surface: rgba(240, 176, 132, 0.12);
+  --status-border: rgba(240, 176, 132, 0.30);
+}
+
+:root[data-preset="sage"], .app[data-preset="sage"] {
+  --panel: light-dark(#ecf2ef, #171e1c);
+  --bg-shell: light-dark(#e2eae6, #1c2422);
+  --bg-canvas: light-dark(#f7faf8, #101514);
+  --bg-surface: light-dark(#fbfcfb, #212b28);
+  --bg-active: light-dark(#cfdbd5, #313f3b);
+  --bg-hover: light-dark(#dae4df, #283330);
+  --bg-field: light-dark(#e8efea, #131a18);
+  --ink: light-dark(#18231f, #ebf2ef);
+  --ink-2: light-dark(#465750, #b0c0ba);
+  --ink-3: light-dark(#586962, #8e9f99);
+  --line: light-dark(#ccd8d2, #2c3835);
+  --line-strong: light-dark(#b9c8c0, #384743);
+  --accent: light-dark(#1f6e58, #257d64);
+  --accent-hover: light-dark(#185b48, #2e9074);
+  --accent-ink: #ffffff;
+  --focus-ring: light-dark(#24362f, #c8dcd5);
+  --status-ink: light-dark(#175c49, #8ad8be);
+  --status-surface: rgba(138, 216, 190, 0.12);
+  --status-border: rgba(138, 216, 190, 0.28);
+}
 .app {
   display: flex;
   flex-direction: column;
@@ -256,7 +301,7 @@ button { padding: 0; }
   background: var(--line);
   border-radius: 11px;
 }
-.command-island .island-btn.file-send { width: 49px; border-radius: 13px; font-size: 12px; font-weight: 500; }
+.command-island .island-btn.file-send { width: auto; min-width: 49px; padding: 0 11px; white-space: nowrap; border-radius: 13px; font-size: 12px; font-weight: 500; }
 .command-island .island-btn.file-send:disabled { opacity: .55; }
 .command-island .island-btn[aria-disabled=true] { color: var(--ink-3); cursor: help; }
 .island-drawer {
@@ -443,7 +488,7 @@ h1 { width: fit-content; max-width: 100%; border-radius: 6px; font-size: 34px; l
   font-weight: 500;
 }
 .primary-button { background: var(--accent); color: white; }
-.add-task-button { width: 129px; gap: 14px; }
+.add-task-button { min-width: 129px; width: auto; gap: 8px; white-space: nowrap; }
 .primary-button:enabled:hover { background: var(--accent-hover); }
 .secondary-button:enabled:hover { background: var(--line-strong); }
 
@@ -860,7 +905,7 @@ h1 { width: fit-content; max-width: 100%; border-radius: 6px; font-size: 34px; l
 .time-popover {
   top: auto;
   bottom: calc(100% + 6px);
-  width: 224px;
+  width: min(260px, calc(100vw - 40px));
   display: flex;
   flex-direction: column;
   gap: 10px;

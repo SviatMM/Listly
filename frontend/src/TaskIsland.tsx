@@ -1,6 +1,8 @@
 import { useRef, type ReactNode, type RefObject } from 'react'
 import { fileTypes, type ActionMode } from './api'
+import { getMessages } from './i18n.ts'
 import { Icon } from './icons'
+import type { InterfaceLanguage } from './preferences'
 import { formatRecordingTime, type VoiceState } from './voice'
 
 export function TaskIsland({
@@ -19,6 +21,7 @@ export function TaskIsland({
   clarifying,
   expanded,
   drawer,
+  lang = 'en',
   onAttach,
   onSendHint,
   onSend,
@@ -41,6 +44,7 @@ export function TaskIsland({
   clarifying?: boolean
   expanded: boolean
   drawer?: ReactNode
+  lang?: InterfaceLanguage
   onAttach: (files: File[]) => void
   onSendHint: () => void
   onSend: () => void
@@ -49,6 +53,7 @@ export function TaskIsland({
   onCancelVoice: () => void
 }) {
   const picker = useRef<HTMLInputElement>(null)
+  const t = getMessages(lang).island
   const voiceActive = voiceState !== 'idle'
   const hasText = Boolean(text.trim())
   const islandClass = [
@@ -57,10 +62,10 @@ export function TaskIsland({
     expanded ? 'is-expanded' : '',
   ].filter(Boolean).join(' ')
   const dictateTitle = mode === 'mock'
-    ? 'Dictate command (Demo mode: speech-to-text unavailable)'
+    ? t.dictateDemo
     : sttReady
-      ? 'Dictate a task command (sends recorded audio to OpenAI)'
-      : 'Dictate command (configure API key and STT model in Settings)'
+      ? t.dictateLive
+      : t.dictateSetup
 
   return (
     <form className={islandClass} aria-busy={busy || voiceState === 'requesting' || voiceState === 'transcribing'} onSubmit={event => {
@@ -71,9 +76,9 @@ export function TaskIsland({
       <div className="island-bar">
         <Icon name="waveform" size={20} className={voiceState === 'recording' ? 'island-wave-active' : undefined} />
         <input ref={inputRef} value={text} disabled={!listName} readOnly={busy} hidden={voiceActive}
-          aria-label={`Task command in ${listName ?? 'current list'}`}
-          placeholder={clarifying ? 'Reply to clarify…' : fileCount ? 'Optional note…' : `Type a task in ${listName ?? 'Inbox'}`}
-          title={fileCount ? 'Click Send to draft one task from attached files.' : 'Enter one task or command. Press Enter to send.'}
+          aria-label={t.commandAria(listName)}
+          placeholder={clarifying ? t.placeholderClarify : fileCount ? t.placeholderNote : t.placeholderDefault(listName)}
+          title={fileCount ? t.titleFiles : t.titleDefault}
           maxLength={500} autoComplete="off" enterKeyHint="send"
           onChange={event => onEdit(event.target.value)} />
         <input hidden type="file" multiple ref={picker} accept={fileTypes} disabled={busy || voiceActive}
@@ -89,10 +94,10 @@ export function TaskIsland({
               {voiceState === 'recording' && <span className="island-rec-dot" aria-hidden="true" />}
               <span className="island-voice-label">
                 {voiceState === 'requesting'
-                  ? 'Microphone…'
+                  ? t.voiceRequesting
                   : voiceState === 'recording'
-                    ? 'Listening'
-                    : 'Transcribing…'}
+                    ? t.voiceListening
+                    : t.voiceTranscribing}
               </span>
               {voiceState === 'recording' && (
                 <span className="island-voice-timer" aria-hidden="true">
@@ -104,8 +109,8 @@ export function TaskIsland({
               ref={cancelButtonRef}
               type="button"
               className="island-btn"
-              aria-label={voiceState === 'transcribing' ? 'Cancel transcription' : 'Cancel recording'}
-              title="Cancel (Escape)"
+              aria-label={voiceState === 'transcribing' ? t.cancelTranscription : t.cancelRecording}
+              title={t.cancelShortcut}
               onClick={onCancelVoice}
             >
               <Icon name="close" size={14} />
@@ -115,8 +120,8 @@ export function TaskIsland({
                 ref={stopButtonRef}
                 type="button"
                 className="island-btn island-stop-button"
-                aria-label="Stop and transcribe"
-                title="Stop and transcribe"
+                aria-label={t.stopAndTranscribe}
+                title={t.stopAndTranscribe}
                 onClick={onStopVoice}
               >
                 <Icon name="stop" size={14} />
@@ -126,7 +131,7 @@ export function TaskIsland({
                 type="button"
                 className="island-btn island-primary-btn"
                 disabled
-                aria-label={voiceState === 'requesting' ? 'Requesting microphone' : 'Transcribing'}
+                aria-label={voiceState === 'requesting' ? t.requestingMic : t.transcribingAria}
               >
                 <Icon name="mic" size={16} />
               </button>
@@ -134,7 +139,7 @@ export function TaskIsland({
           </>
         ) : (
           <>
-            <button type="button" className="island-btn" disabled={busy || fileCount >= 3} aria-label="Attach" title="Choose files · up to 3, 5 MiB each"
+            <button type="button" className="island-btn" disabled={busy || fileCount >= 3} aria-label={t.attach} title={t.attachTitle}
               onClick={() => picker.current?.click()}>
               <Icon name="plus" size={16} />
             </button>
@@ -143,7 +148,7 @@ export function TaskIsland({
                 type="button"
                 className={fileCount ? 'island-btn' : 'island-btn island-primary-btn'}
                 disabled={busy || !listName}
-                aria-label="Dictate command"
+                aria-label={t.dictateAria}
                 aria-disabled={mode !== 'live' || !sttReady}
                 title={dictateTitle}
                 onClick={onStartVoice}
@@ -156,11 +161,11 @@ export function TaskIsland({
                 type={fileCount ? 'button' : 'submit'}
                 onClick={fileCount ? onSend : undefined}
                 disabled={busy || !listName || (fileCount > 0 && mode !== 'live')}
-                aria-label={fileCount ? 'Send files' : 'Send command'}
+                aria-label={fileCount ? t.sendFilesAria : t.sendCommandAria}
                 aria-describedby={fileCount ? 'attachment-disclosure' : undefined}
                 className={fileCount ? 'island-btn island-primary-btn file-send' : 'island-btn island-primary-btn'}
               >
-                {fileCount ? 'Send' : <Icon name="chevronRight" size={16} />}
+                {fileCount ? t.sendLabel : <Icon name="chevronRight" size={16} />}
               </button>
             )}
           </>
@@ -173,7 +178,7 @@ export function TaskIsland({
         </div>
       )}
 
-      {mode === 'mock' && <span className="demo-badge">Demo</span>}
+      {mode === 'mock' && <span className="demo-badge">{t.demoBadge}</span>}
     </form>
   )
 }

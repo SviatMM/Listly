@@ -1,24 +1,23 @@
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type RefObject } from 'react'
-import { TIME_ERROR, TIME_PATTERN, wheelIndex } from './timeInput'
+import { TIME_PATTERN, wheelIndex } from './timeInput'
 import type { TaskList } from './api'
+import { capitalize, getMessages, intlLocale } from './i18n.ts'
 import { getListIcon, Icon } from './icons'
+import type { InterfaceLanguage } from './preferences'
 import { addDaysIso, formatDisplayTime, formatShortDate, parseIsoDateParts } from './taskViews'
 
-const WEEKDAYS = ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'] as const
 const DEFAULT_TIME = '09:00'
 
-const MONTH_FORMATTER = new Intl.DateTimeFormat('en-US', {
-  month: 'long',
-  year: 'numeric',
-  timeZone: 'UTC',
-})
-const FULL_DATE_FORMATTER = new Intl.DateTimeFormat('en-US', {
-  weekday: 'long',
-  month: 'long',
-  day: 'numeric',
-  year: 'numeric',
-  timeZone: 'UTC',
-})
+const DATE_FORMATTERS = {
+  en: {
+    month: new Intl.DateTimeFormat(intlLocale('en'), { month: 'long', year: 'numeric', timeZone: 'UTC' }),
+    full: new Intl.DateTimeFormat(intlLocale('en'), { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric', timeZone: 'UTC' }),
+  },
+  uk: {
+    month: new Intl.DateTimeFormat(intlLocale('uk'), { month: 'long', year: 'numeric', timeZone: 'UTC' }),
+    full: new Intl.DateTimeFormat(intlLocale('uk'), { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric', timeZone: 'UTC' }),
+  },
+}
 
 type MonthCursor = { year: number; month: number }
 
@@ -49,10 +48,11 @@ function shiftMonth(cursor: MonthCursor, offset: number): MonthCursor {
   return { year: date.getUTCFullYear(), month: date.getUTCMonth() }
 }
 
-function buildMonthCells(cursor: MonthCursor): Array<{ iso: string; day: number; label: string } | null> {
+function buildMonthCells(cursor: MonthCursor, lang: InterfaceLanguage): Array<{ iso: string; day: number; label: string } | null> {
   const firstDay = makeUtcDate(cursor.year, cursor.month, 1)
   const leadingBlanks = (firstDay.getUTCDay() + 6) % 7
   const daysInMonth = makeUtcDate(cursor.year, cursor.month + 1, 0).getUTCDate()
+  const fullFmt = DATE_FORMATTERS[lang].full
   const cells: Array<{ iso: string; day: number; label: string } | null> = Array.from(
     { length: leadingBlanks },
     () => null,
@@ -62,7 +62,7 @@ function buildMonthCells(cursor: MonthCursor): Array<{ iso: string; day: number;
     cells.push({
       iso: toIsoDate(cursor.year, cursor.month, day),
       day,
-      label: FULL_DATE_FORMATTER.format(date),
+      label: capitalize(fullFmt.format(date)),
     })
   }
   return cells
@@ -114,16 +114,19 @@ export function ListRowControl({
   lists,
   value,
   disabled = false,
+  lang = 'en',
   onChange,
 }: {
   lists: TaskList[]
   value: number
   disabled?: boolean
+  lang?: InterfaceLanguage
   onChange: (listId: number) => void
 }) {
   const [open, setOpen] = useState(false)
   const wrapRef = useRef<HTMLDivElement>(null)
   const triggerRef = useRef<HTMLButtonElement>(null)
+  const t = getMessages(lang).picker
   const selected = lists.find(list => list.id === value) ?? lists[0]
   const selectedName = selected?.name ?? 'Inbox'
 
@@ -134,7 +137,7 @@ export function ListRowControl({
       <div className="prop-row is-readonly">
         <span className="prop-label">
           <Icon name={getListIcon(selectedName)} size={17} />
-          List
+          {t.list}
         </span>
         <span className="prop-value">{selectedName}</span>
       </div>
@@ -154,7 +157,7 @@ export function ListRowControl({
       >
         <span className="prop-label">
           <Icon name={getListIcon(selectedName)} size={17} />
-          List
+          {t.list}
         </span>
         <span className="prop-value">
           {selectedName}
@@ -162,7 +165,7 @@ export function ListRowControl({
         </span>
       </button>
       {open && !disabled && (
-        <div className="picker-popover list-popover" role="listbox" aria-label="Choose list">
+        <div className="picker-popover list-popover" role="listbox" aria-label={t.chooseList}>
           {lists.map(list => {
             const isSelected = list.id === selected?.id
             return (
@@ -194,24 +197,28 @@ export function DatePickerRow({
   value,
   todayIso,
   disabled = false,
+  lang = 'en',
   onChange,
 }: {
   value: string
   todayIso: string
   disabled?: boolean
+  lang?: InterfaceLanguage
   onChange: (isoDate: string) => void
 }) {
   const [open, setOpen] = useState(false)
   const [viewMonth, setViewMonth] = useState<MonthCursor>(() => getInitialMonth(value, todayIso))
   const wrapRef = useRef<HTMLDivElement>(null)
   const triggerRef = useRef<HTMLButtonElement>(null)
+  const m = getMessages(lang)
+  const t = m.picker
 
   usePopoverDismiss(open, disabled, wrapRef, triggerRef, setOpen)
 
   const tomorrowIso = addDaysIso(todayIso, 1)
   const nextWeekIso = addDaysIso(todayIso, 7)
-  const monthLabel = MONTH_FORMATTER.format(makeUtcDate(viewMonth.year, viewMonth.month, 1))
-  const cells = buildMonthCells(viewMonth)
+  const monthLabel = capitalize(DATE_FORMATTERS[lang].month.format(makeUtcDate(viewMonth.year, viewMonth.month, 1)))
+  const cells = buildMonthCells(viewMonth, lang)
 
   function toggleOpen() {
     if (!open) setViewMonth(getInitialMonth(value, todayIso))
@@ -237,10 +244,10 @@ export function DatePickerRow({
       >
         <span className="prop-label">
           <Icon name="calendar" size={17} />
-          Due date
+          {t.dueDate}
         </span>
         <span className="prop-value">
-          {value ? formatShortDate(value, todayIso) : 'No date'}
+          {value ? formatShortDate(value, todayIso, lang) : t.noDate}
           <Icon name="chevronDown" size={16} />
         </span>
       </button>
@@ -248,49 +255,49 @@ export function DatePickerRow({
         <button
           type="button"
           className="prop-clear"
-          aria-label="Clear due date"
+          aria-label={t.clearDueDate}
           onClick={() => selectDate('')}
         >
           <Icon name="close" size={14} />
         </button>
       )}
       {open && !disabled && (
-        <div className="picker-popover date-popover" role="dialog" aria-label="Choose due date">
+        <div className="picker-popover date-popover" role="dialog" aria-label={t.chooseDueDate}>
           <div className="picker-presets">
             <button
               type="button"
               className={`picker-preset${value === todayIso ? ' is-active' : ''}`}
               onClick={() => selectDate(todayIso)}
             >
-              Today
+              {t.today}
             </button>
             <button
               type="button"
               className={`picker-preset${value === tomorrowIso ? ' is-active' : ''}`}
               onClick={() => selectDate(tomorrowIso)}
             >
-              Tomorrow
+              {t.tomorrow}
             </button>
             <button
               type="button"
               className={`picker-preset${value === nextWeekIso ? ' is-active' : ''}`}
               onClick={() => selectDate(nextWeekIso)}
             >
-              Next week
+              {t.nextWeek}
             </button>
             <button
               type="button"
               className="picker-preset"
               onClick={() => selectDate('')}
             >
-              Clear
+              {t.clear}
             </button>
           </div>
           <div className="cal-header">
             <button
               type="button"
               className="icon-button"
-              aria-label="Previous month"
+              aria-label={t.previousMonth}
               onClick={() => setViewMonth(prev => shiftMonth(prev, -1))}
             >
               <Icon name="chevronLeft" size={16} />
@@ -299,14 +306,14 @@ export function DatePickerRow({
             <button
               type="button"
               className="icon-button"
-              aria-label="Next month"
+              aria-label={t.nextMonth}
               onClick={() => setViewMonth(prev => shiftMonth(prev, 1))}
             >
               <Icon name="chevronRight" size={16} />
             </button>
           </div>
           <div className="cal-grid" role="group" aria-label={monthLabel}>
-            {WEEKDAYS.map(dayName => (
+            {m.dates.weekdaysShort.map(dayName => (
               <span key={dayName} className="cal-weekday" aria-hidden="true">
                 {dayName}
               </span>
@@ -438,18 +445,22 @@ export function TimePickerRow({
   hasDate,
   use24,
   disabled = false,
+  lang = 'en',
   onChange,
 }: {
   value: string
   hasDate: boolean
   use24: boolean
   disabled?: boolean
+  lang?: InterfaceLanguage
   onChange: (time: string) => void
 }) {
   const [open, setOpen] = useState(false)
   const beforeOpen = useRef(value)
   const wrapRef = useRef<HTMLDivElement>(null)
   const triggerRef = useRef<HTMLButtonElement>(null)
+  const m = getMessages(lang)
+  const t = m.picker
   const invalid = !!value && !TIME_PATTERN.test(value)
   const [hour, minute] = (invalid || !value ? DEFAULT_TIME : value).split(':').map(Number)
 
@@ -483,10 +494,10 @@ export function TimePickerRow({
       >
         <span className="prop-label">
           <Icon name="clock" size={17} />
-          Time
+          {t.time}
         </span>
         <span className="prop-value">
-          {invalid ? 'Invalid time' : value ? formatDisplayTime(value, use24) : 'No time'}
+          {invalid ? t.invalidTime : value ? formatDisplayTime(value, use24) : t.noTime}
           <Icon name="chevronDown" size={16} />
         </span>
       </button>
@@ -494,28 +505,28 @@ export function TimePickerRow({
         <button
           type="button"
           className="prop-clear"
-          aria-label="Clear time"
+          aria-label={t.clearTime}
           onClick={() => selectAndClose('')}
         >
           <Icon name="close" size={14} />
         </button>
       )}
       {open && !disabled && (
-        <div className="picker-popover time-popover" role="dialog" aria-label="Choose time">
+        <div className="picker-popover time-popover" role="dialog" aria-label={t.chooseTime}>
           {!hasDate && (
-            <p className="picker-hint">Set a due date before saving a time.</p>
+            <p className="picker-hint">{t.setDateFirstHint}</p>
           )}
           <div className="time-wheels">
-            <TimeWheel label="Hour" value={hour} max={23} onChange={next => onChange(pad2(next) + ':' + pad2(minute))} />
+            <TimeWheel label={t.hour} value={hour} max={23} onChange={next => onChange(pad2(next) + ':' + pad2(minute))} />
             <span aria-hidden="true">:</span>
-            <TimeWheel label="Minute" value={minute} max={59} onChange={next => onChange(pad2(hour) + ':' + pad2(next))} />
+            <TimeWheel label={t.minute} value={minute} max={59} onChange={next => onChange(pad2(hour) + ':' + pad2(next))} />
           </div>
           <div className="time-manual">
             <input
               type="text"
               inputMode="numeric"
-              placeholder="HH:MM"
-              aria-label="Exact time (HH:MM)"
+              placeholder={t.exactTimePlaceholder}
+              aria-label={t.exactTimeAria}
               aria-invalid={invalid}
               aria-describedby={invalid ? 'time-error' : undefined}
               value={value}
@@ -532,13 +543,13 @@ export function TimePickerRow({
               }}
             />
             <button type="button" className="picker-preset" onClick={() => selectAndClose('')}>
-              Clear
+              {t.clear}
             </button>
             <button type="button" className="picker-preset" onClick={applyDraft}>
-              Apply
+              {t.apply}
             </button>
           </div>
-          {invalid && <p id="time-error" role="alert">{TIME_ERROR}</p>}
+          {invalid && <p id="time-error" role="alert">{m.time.invalidFormat}</p>}
         </div>
       )}
     </div>

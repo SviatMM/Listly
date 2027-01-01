@@ -1,4 +1,6 @@
 import type { TaskList, Todo } from './api'
+import { capitalize, getMessages, intlLocale } from './i18n.ts'
+import type { InterfaceLanguage } from './preferences'
 
 export type NavView = 'all' | 'completed' | 'trash' | `list:${number}`
 
@@ -25,46 +27,51 @@ const ISO_DATE_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/
 const TIME_24H_PATTERN = /^([01]\d|2[0-3]):([0-5]\d)$/
 const POSITIVE_INT_PATTERN = /^[1-9]\d*$/
 
-const headerDateFormatter = new Intl.DateTimeFormat('en-US', {
-  weekday: 'long',
-  month: 'long',
-  day: 'numeric',
-  timeZone: 'UTC',
-})
+const FORMATTERS = {
+  en: buildDateFormatters('en'),
+  uk: buildDateFormatters('uk'),
+}
 
-const shortMonthDayFormatter = new Intl.DateTimeFormat('en-US', {
-  month: 'short',
-  day: 'numeric',
-  timeZone: 'UTC',
-})
-
-const shortMonthDayYearFormatter = new Intl.DateTimeFormat('en-US', {
-  month: 'short',
-  day: 'numeric',
-  year: 'numeric',
-  timeZone: 'UTC',
-})
-
-const longMonthDayFormatter = new Intl.DateTimeFormat('en-US', {
-  month: 'long',
-  day: 'numeric',
-  timeZone: 'UTC',
-})
-
-const fullDayFormatter = new Intl.DateTimeFormat('en-US', {
-  weekday: 'long',
-  month: 'long',
-  day: 'numeric',
-  timeZone: 'UTC',
-})
-
-const fullDayYearFormatter = new Intl.DateTimeFormat('en-US', {
-  weekday: 'long',
-  month: 'long',
-  day: 'numeric',
-  year: 'numeric',
-  timeZone: 'UTC',
-})
+function buildDateFormatters(lang: InterfaceLanguage) {
+  const locale = intlLocale(lang)
+  return {
+    headerDate: new Intl.DateTimeFormat(locale, {
+      weekday: 'long',
+      month: 'long',
+      day: 'numeric',
+      timeZone: 'UTC',
+    }),
+    shortMonthDay: new Intl.DateTimeFormat(locale, {
+      month: 'short',
+      day: 'numeric',
+      timeZone: 'UTC',
+    }),
+    shortMonthDayYear: new Intl.DateTimeFormat(locale, {
+      month: 'short',
+      day: 'numeric',
+      year: 'numeric',
+      timeZone: 'UTC',
+    }),
+    longMonthDay: new Intl.DateTimeFormat(locale, {
+      month: 'long',
+      day: 'numeric',
+      timeZone: 'UTC',
+    }),
+    fullDay: new Intl.DateTimeFormat(locale, {
+      weekday: 'long',
+      month: 'long',
+      day: 'numeric',
+      timeZone: 'UTC',
+    }),
+    fullDayYear: new Intl.DateTimeFormat(locale, {
+      weekday: 'long',
+      month: 'long',
+      day: 'numeric',
+      year: 'numeric',
+      timeZone: 'UTC',
+    }),
+  }
+}
 
 function buildUtcDate(year: number, month: number, day: number): Date {
   const date = new Date(Date.UTC(year, month - 1, day))
@@ -130,46 +137,50 @@ export function addDaysIso(isoDate: string, days: number): string {
   return formatUtcParts(buildUtcDate(parts.year, parts.month, parts.day + days))
 }
 
-export function formatHeaderDate(todayIso: string): string {
+export function formatHeaderDate(todayIso: string, lang: InterfaceLanguage = 'en'): string {
   const parts = parseIsoDateParts(todayIso)
   if (!parts) return todayIso
-  return headerDateFormatter.format(buildUtcDate(parts.year, parts.month, parts.day))
+  return capitalize(FORMATTERS[lang].headerDate.format(buildUtcDate(parts.year, parts.month, parts.day)))
 }
 
-export function formatShortDate(isoDate: string, todayIso: string): string {
+export function formatShortDate(isoDate: string, todayIso: string, lang: InterfaceLanguage = 'en'): string {
   const dateParts = parseIsoDateParts(isoDate)
   const todayParts = parseIsoDateParts(todayIso)
   if (!dateParts || !todayParts) return isoDate
 
+  const fmt = FORMATTERS[lang]
+  const t = getMessages(lang).dates
   const date = buildUtcDate(dateParts.year, dateParts.month, dateParts.day)
   if (isoDate === todayIso) {
-    return `Today, ${shortMonthDayFormatter.format(date)}`
+    return t.todayShort(fmt.shortMonthDay.format(date))
   }
   if (isoDate === addDaysIso(todayIso, 1)) {
-    return `Tomorrow, ${shortMonthDayFormatter.format(date)}`
+    return t.tomorrowShort(fmt.shortMonthDay.format(date))
   }
   if (dateParts.year === todayParts.year) {
-    return shortMonthDayFormatter.format(date)
+    return fmt.shortMonthDay.format(date)
   }
-  return shortMonthDayYearFormatter.format(date)
+  return fmt.shortMonthDayYear.format(date)
 }
 
-export function formatUpcomingHeading(isoDate: string, todayIso: string): string {
+export function formatUpcomingHeading(isoDate: string, todayIso: string, lang: InterfaceLanguage = 'en'): string {
   const dateParts = parseIsoDateParts(isoDate)
   const todayParts = parseIsoDateParts(todayIso)
   if (!dateParts || !todayParts) return isoDate
 
+  const fmt = FORMATTERS[lang]
+  const t = getMessages(lang).dates
   const date = buildUtcDate(dateParts.year, dateParts.month, dateParts.day)
   const sameYear = dateParts.year === todayParts.year
 
   if (isoDate === addDaysIso(todayIso, 1)) {
     const dayLabel = sameYear
-      ? longMonthDayFormatter.format(date)
-      : shortMonthDayYearFormatter.format(date)
-    return `Tomorrow · ${dayLabel}`
+      ? fmt.longMonthDay.format(date)
+      : fmt.shortMonthDayYear.format(date)
+    return t.tomorrowHeading(dayLabel)
   }
 
-  return sameYear ? fullDayFormatter.format(date) : fullDayYearFormatter.format(date)
+  return capitalize(sameYear ? fmt.fullDay.format(date) : fmt.fullDayYear.format(date))
 }
 
 export function formatDisplayTime(dueTime: string, use24 = false): string {
@@ -184,14 +195,21 @@ export function formatDisplayTime(dueTime: string, use24 = false): string {
   return `${hour12}:${minute} ${period}`
 }
 
-export function describeCandidate(task: Todo, listName: string, todayIso: string, use24 = false): string {
+export function describeCandidate(
+  task: Todo,
+  listName: string,
+  todayIso: string,
+  use24 = false,
+  lang: InterfaceLanguage = 'en',
+): string {
+  const t = getMessages(lang).dates
   return [
     '#' + task.id + ' ' + task.title,
     task.description,
     listName,
-    task.due_date ? formatShortDate(task.due_date, todayIso) : 'No due date',
+    task.due_date ? formatShortDate(task.due_date, todayIso, lang) : t.noDueDate,
     task.due_time && formatDisplayTime(task.due_time, use24),
-    task.status === 'done' ? 'Completed' : 'Open',
+    task.status === 'done' ? t.statusDone : t.statusOpen,
   ].filter(Boolean).join(' · ')
 }
 
@@ -239,10 +257,10 @@ export function computeSidebarCounts(
   return { all, completed, trash, byList }
 }
 
-export function selectTaskStream(todos: Todo[], view: NavView, todayIso: string) {
+export function selectTaskStream(todos: Todo[], view: NavView, todayIso: string, lang: InterfaceLanguage = 'en') {
   const scoped = todos.filter(task => viewIncludesTask(task, view))
   const today = scoped.filter(task => task.due_date === todayIso).sort(compareByTimeThenNewest)
-  const upcoming = selectUpcomingGroups(scoped, todayIso)
+  const upcoming = selectUpcomingGroups(scoped, todayIso, lang)
   const overdue = scoped.filter(task => isOverdue(task, todayIso)).sort((a, b) =>
     a.due_date!.localeCompare(b.due_date!) || compareByTimeThenNewest(a, b))
   const undated = scoped.filter(task => !task.due_date)
@@ -254,7 +272,7 @@ export function selectTaskStream(todos: Todo[], view: NavView, todayIso: string)
   return { today, upcoming, overdue, undated, completedToday }
 }
 
-export function selectUpcomingGroups(todos: Todo[], todayIso: string): UpcomingGroup[] {
+export function selectUpcomingGroups(todos: Todo[], todayIso: string, lang: InterfaceLanguage = 'en'): UpcomingGroup[] {
   const byDate = new Map<string, Todo[]>()
 
   for (const task of todos) {
@@ -275,7 +293,7 @@ export function selectUpcomingGroups(todos: Todo[], todayIso: string): UpcomingG
     tasks.sort(compareByTimeThenNewest)
     return {
       date,
-      label: formatUpcomingHeading(date, todayIso),
+      label: formatUpcomingHeading(date, todayIso, lang),
       tasks,
     }
   })
@@ -300,7 +318,7 @@ export function viewIncludesTask(task: Todo, view: NavView): boolean {
 }
 
 // Use UTC only for date arithmetic. Deadlines are local wall-clock values, never instants.
-export function selectWeek(todos: Todo[], anchor: string, listId: number | null) {
+export function selectWeek(todos: Todo[], anchor: string, listId: number | null, lang: InterfaceLanguage = 'en') {
   const start = addDaysIso(anchor, -((new Date(anchor).getUTCDay() + 6) % 7))
   const year = Number(addDaysIso(start, 3).slice(0, 4)) // ISO week belongs to its Thursday.
   const number = Math.ceil((Date.parse(addDaysIso(start, 3)) - Date.UTC(year, 0, 1) + 86400000) / 604800000)
@@ -327,7 +345,12 @@ export function selectWeek(todos: Todo[], anchor: string, listId: number | null)
   for (const day of days) day.timed.sort((a, b) => a.minutes - b.minutes || a.task.id - b.task.id)
   const hours = Array.from({ length: (endHour - first) / 2 }, (_, i) => first + i * 2)
   const end = days[6].date
-  const title = longMonthDayFormatter.format(new Date(start)) + ' – ' +
-    (start.slice(0, 7) === end.slice(0, 7) ? Number(end.slice(-2)) : longMonthDayFormatter.format(new Date(end)))
+  const fmt = FORMATTERS[lang].longMonthDay
+  const sameMonth = start.slice(0, 7) === end.slice(0, 7)
+  const title = sameMonth
+    ? (lang === 'uk'
+      ? `${Number(start.slice(-2))} – ${fmt.format(new Date(end))}`
+      : `${fmt.format(new Date(start))} – ${Number(end.slice(-2))}`)
+    : `${fmt.format(new Date(start))} – ${fmt.format(new Date(end))}`
   return { start, title, number, year, days, hours, endHour, hasAllDay: days.some(day => day.allDay.length > 0) }
 }

@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react'
+import { getMessages } from './i18n.ts'
 import { Icon } from './icons'
+import type { InterfaceLanguage } from './preferences'
 
 function Thumbnail({ file }: { file: File }) {
   const [src, setSrc] = useState('')
@@ -15,19 +17,19 @@ function Thumbnail({ file }: { file: File }) {
     : <span aria-hidden="true" className={ext === 'PDF' || ext === 'DOCX' ? 'document-card' : ''}>{ext}</span>
 }
 
-export function Attachments({ files, live, busy, remove }: {
+export function Attachments({ files, live, busy, remove, lang = 'en' }: {
   files: File[]
   live: boolean
   busy: boolean
   remove: (index: number) => void
+  lang?: InterfaceLanguage
 }) {
   const [showInfo, setShowInfo] = useState(false)
-  const disclosure = live
-    ? 'Sent to OpenAI only when you click Send. Exclude sensitive data.'
-    : 'Demo mode: files stay local and are not uploaded.'
+  const t = getMessages(lang).island
+  const disclosure = live ? t.disclosureLive : t.disclosureDemo
 
   return (
-    <section className="attachments" aria-label="Files for this command">
+    <section className="attachments" aria-label={t.filesRegionAria}>
       <div className="attachments-row">
         <ul>
           {files.map((file, i) => (
@@ -38,7 +40,7 @@ export function Attachments({ files, live, busy, remove }: {
                 type="button"
                 className="attachment-remove"
                 disabled={busy}
-                aria-label={'Remove ' + file.name}
+                aria-label={t.removeFileAria(file.name)}
                 onClick={() => remove(i)}
               >
                 <Icon name="close" size={12} />
@@ -49,7 +51,7 @@ export function Attachments({ files, live, busy, remove }: {
         <button
           type="button"
           className="attachment-info-btn"
-          aria-label="Attachment upload info"
+          aria-label={t.attachmentInfoAria}
           aria-expanded={showInfo}
           aria-controls="attachment-disclosure"
           title={disclosure}
