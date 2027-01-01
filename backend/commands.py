@@ -37,10 +37,23 @@ NATURAL_VERBS = {
 }
 POLITE_WORDS = {
     "please", "pls", "could", "can", "would", "you", "hey", "hi", "listly", "just", "kindly",
-    "i", "want", "need", "to", "let's", "lets",
-    "будь", "ласка", "можеш", "можете", "привіт", "просто", "мені", "хочу", "треба", "потрібно",
-    "задачу", "завдання", "task", "todo",
+    "let's", "lets",
+    "будь", "ласка", "можеш", "можете", "привіт", "просто",
 }
+AMBIGUOUS_TASK_VERBS = frozenset({
+    "check", "finish", "remove", "прибрати", "завершити", "виконати",
+})
+_DESTRUCTIVE_TITLE_VERBS = frozenset({
+    "delete", "trash", "complete", "видали", "видалити", "заверши",
+})
+_COMPOUND_MUTATION_IMPERATIVES = frozenset({
+    "delete", "trash", "complete", "mark",
+    "видали", "видалити", "прибери", "заверши", "виконай", "познач", "відміть", "закрий",
+})
+_COMPOUND_CREATE_IMPERATIVES = frozenset({
+    "add", "create", "додай", "створи", "запиши", "напиши",
+})
+_COMPOUND_VERBS = _COMPOUND_MUTATION_IMPERATIVES | _COMPOUND_CREATE_IMPERATIVES
 EXPLICIT_ID = re.compile(r"[#№]([1-9][0-9]{0,18})")
 ANY_EXPLICIT_ID = re.compile(r"[#№]([0-9]+)")
 SCHEDULE = re.compile(r"\b(today|tomorrow|сьогодні|завтра|післязавтра)\b|\d+:\d+|\d{4}-\d\d-\d\d", re.I)
@@ -54,9 +67,9 @@ BULK_COMMAND = re.compile(
     r")(?!\w)",
     re.I,
 )
-_VERB_ALT = "|".join(sorted((re.escape(v) for v in NATURAL_VERBS), key=len, reverse=True))
+_COMPOUND_ALT = "|".join(sorted((re.escape(v) for v in _COMPOUND_VERBS), key=len, reverse=True))
 COMPOUND_CLAUSE = re.compile(
-    rf"(?:\b(?:and|then|та|і|й|а\s+також|потім)\b|[.,!?:|(/–—-])\s*(?:{_VERB_ALT})\b",
+    rf"(?:\b(?:and|then|та|і|й|а\s+також|потім)\b|[.,!?|(/–—-])\s*(?:{_COMPOUND_ALT})\b",
     re.I,
 )
 EXCLUSION_PATTERN = re.compile(
@@ -206,17 +219,16 @@ def _only_allowed_wrapper(tokens: list[str], action: str) -> bool:
 
 
 def _has_compound_action(text: str) -> bool:
-    """Reject multi-action utterances while allowing polite prefixes like 'Будь ласка, додай ...'."""
+    """Reject multi-action utterances while allowing polite prefixes and single-task descriptions."""
     for match in COMPOUND_CLAUSE.finditer(text):
         prefix_tokens = _word_tokens(text[: match.start()])
-        if any(token in NATURAL_VERBS for token in prefix_tokens):
-            return True
         matched_verb = _word_tokens(match.group(0))[-1]
-        if (
-            NATURAL_VERBS.get(matched_verb) in ("complete_todo", "delete_todo")
-            and any(token not in POLITE_WORDS for token in prefix_tokens)
-        ):
-            return True
+        if matched_verb in _COMPOUND_CREATE_IMPERATIVES:
+            if any(token in NATURAL_VERBS for token in prefix_tokens):
+                return True
+        elif matched_verb in _COMPOUND_MUTATION_IMPERATIVES:
+            if any(token not in POLITE_WORDS for token in prefix_tokens):
+                return True
     return False
 
 
@@ -246,7 +258,7 @@ def _partial_live_matches(text_tokens: list[str], rows: list[dict], action: str)
     """Find candidate tasks sharing non-filler tokens with the user command for safe clarify."""
     query_tokens = [
         tok for tok in text_tokens
-        if tok not in POLITE_WORDS and tok not in NATURAL_VERBS and len(tok) >= 2
+        if tok not in POLITE_WORDS and tok not in TARGET_WRAPPER_WORDS and tok not in NATURAL_VERBS and len(tok) >= 2
     ]
     if not query_tokens:
         return []
@@ -492,16 +504,20 @@ def _has_schedule_cue(text: str) -> bool:
     return bool(SCHEDULE.search(folded) or TIME_CUE.search(folded))
 
 
+_NEGATION_LEAD = POLITE_WORDS | frozenset({"i", "я"})
+_NEGATION_POST = POLITE_WORDS | frozenset({"want", "need", "to", "хочу", "треба", "потрібно"})
+
+
 def _is_negated_command(text: str) -> bool:
     """Block explicit refused commands ('Не додавай...', \"Don't complete...\") while allowing natural 'Не забудь...'."""
     tokens = _word_tokens(text)
     idx = 0
-    while idx < len(tokens) and tokens[idx] in POLITE_WORDS:
+    while idx < len(tokens) and tokens[idx] in _NEGATION_LEAD:
         idx += 1
     if idx >= len(tokens) or tokens[idx] not in LEADING_NEGATION:
         return False
     idx += 1
-    while idx < len(tokens) and tokens[idx] in POLITE_WORDS:
+    while idx < len(tokens) and tokens[idx] in _NEGATION_POST:
         idx += 1
     return idx < len(tokens) and tokens[idx] in NEGATABLE_VERBS
 
@@ -518,7 +534,7 @@ def _clean_clarify_question(raw_question: Any) -> str | None:
     """Validate an untrusted LLM clarification question: single plain-text line <= 160 chars."""
     if not isinstance(raw_question, str):
         return None
-    if _has_surrogate(raw_question) or _FORBIDDEN_CMD_CHARS.search(raw_question):
+    if _has_surrogate(raw_question) or _FORBIDDEN_CMD_CHARS.search(raw_question) or "\t" in raw_question:
         return None
     if len(raw_question.splitlines()) > 1:
         return None
@@ -585,9 +601,11 @@ def validate_task_draft(
         len(todo.title.splitlines()) != 1
         or not words
         or not any(ch.isalnum() for ch in todo.title)
-        or re.search(r"[#№;]|://", todo.title)
+        or re.search(r";|://", todo.title)
+        or EXPLICIT_ID.fullmatch(todo.title)
+        or (ANY_EXPLICIT_ID.search(todo.title) and NATURAL_VERBS.get(words[0]) in ("complete_todo", "delete_todo"))
         or BULK_COMMAND.search(todo.title)
-        or (reject_action_title and NATURAL_VERBS.get(words[0]) in ("complete_todo", "delete_todo"))
+        or (reject_action_title and words[0] in _DESTRUCTIVE_TITLE_VERBS)
     ):
         raise ActionError(502, "invalid_provider_response", "Invalid command proposal.")
     if len(words) == 1 and words[0] in NATURAL_VERBS:
@@ -597,7 +615,8 @@ def validate_task_draft(
         proposed = date.fromisoformat(todo.due_date)
         if local_date is not None:
             today = date.fromisoformat(local_date)
-            if proposed < today or proposed > today + timedelta(days=3660):
+            max_due = date.max if (date.max - today).days <= 3660 else today + timedelta(days=3660)
+            if proposed < today or proposed > max_due:
                 return clarify
         else:
             if not allow_external_date and todo.due_date not in source_text:
@@ -802,6 +821,15 @@ def _handle_live_command(
 
     leading, verb_idx = _leading_intent(cleaned_text)
     text_tokens = _word_tokens(cleaned_text)
+    folded_text = unicodedata.normalize("NFC", cleaned_text).translate(APOSTROPHES)
+    if (
+        leading in ("complete_todo", "delete_todo")
+        and explicit_id is None
+        and text_tokens[verb_idx] in AMBIGUOUS_TASK_VERBS
+        and (_has_schedule_cue(cleaned_text) or UNSUPPORTED_DATE.search(folded_text))
+        and not any(_contains_subsequence(text_tokens[verb_idx + 1 :], _word_tokens(row["title"])) for row in rows)
+    ):
+        leading = None
 
     # Channel 1: LLM-first review-only task creation (natural UA/EN phrasing, questions, declarative).
     # Never sends existing task titles, never executes a write directly.
@@ -816,9 +844,12 @@ def _handle_live_command(
             prev = " ".join(body.clarify_context.previous_command.split())
             if (
                 ";" in prev
+                or "://" in prev
                 or ANY_EXPLICIT_ID.search(prev)
                 or BULK_COMMAND.search(prev)
                 or _has_compound_action(prev)
+                or _is_negated_command(prev)
+                or _is_status_question(prev)
             ):
                 return clarify
             clarify_ctx = {"previous_command": prev, "question": body.clarify_context.question}

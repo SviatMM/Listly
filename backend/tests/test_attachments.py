@@ -221,3 +221,40 @@ def test_no_legacy_model_or_other_endpoint(tmp_path, model, base_url):
                                      transport=httpx2.MockTransport(lambda _: pytest.fail("unexpected request")))
     with TestClient(create_app(tmp_path / "test.db", settings=Settings(action_mode="live"), propose_fn=provider)) as client:
         assert client.post(URL, json=message(file())).status_code == 503
+
+
+@pytest.mark.parametrize(("text", "proposed_title"), [
+    # P1-2 & P1-3: Natural review/action-verb notes and ordinary draft titles from attachments
+    ("Check this invoice", "Check invoice"),
+    ("I need to check this document", "Pay invoice #42"),
+    ("Finish this report by Friday", "Finish quarterly slides"),
+    ("Мені треба прибрати ці речі", "Прибрати в офісі"),
+    ("Remove the outdated slide from the deck", "Remove outdated slide"),
+    # P2-5: Single-task requests mentioning plural nouns / 'всі листи'
+    ("Create a task to review the sprint tasks", "Review sprint tasks"),
+    ("Створи таску: розібрати всі листи", "Розібрати всі листи"),
+])
+def test_audit_natural_attachment_notes_and_ordinary_draft_titles(live, text, proposed_title):
+    client, calls, result = live
+    before = client.get("/api/tasks").json()
+    result.clear()
+    result.update(kind="draft", title=proposed_title, due_date=None, due_time=None, question=None)
+    res = client.post(URL, json={**message(file(), text=text), "local_date": "2026-12-31"})
+    assert res.status_code == 200
+    assert res.json() == {"kind": "draft", "list_id": 1, "title": proposed_title}
+    assert len(calls) == 1
+    assert client.get("/api/tasks").json() == before
+
+
+def test_audit_attachment_multi_task_and_unsafe_clarify_context_blocked(live):
+    client, calls, _ = live
+    body = message(file())
+    for text in ("Create multiple tasks", "Створи кілька задач", "Випиши всі завдання"):
+        assert client.post(URL, json={**body, "text": text}).json() == {"kind": "clarify", "candidates": []}
+    for prev in ("Не створюй задачу", "Did I complete Milk?", "Create all tasks"):
+        res = client.post(URL, json={
+            **body, "text": "yes", "local_date": "2026-12-31",
+            "clarify_context": {"previous_command": prev, "question": "Which task?"},
+        })
+        assert res.status_code == 200 and res.json() == {"kind": "clarify", "candidates": []}
+    assert calls == []

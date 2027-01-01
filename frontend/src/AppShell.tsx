@@ -52,10 +52,12 @@ import {
   createLatestRequestGuard,
   formatRecoveryError,
   isReloadDisabled,
+  nextPendingClarify,
   restoreFocus,
   runLatestRefresh,
   shouldRestoreCommandFocus,
   type FocusableElement,
+  type PendingClarify,
 } from './uiGuards'
 
 type NoticeAction = {
@@ -160,11 +162,7 @@ export function AppShell() {
   const titleRef = useRef<HTMLInputElement>(null)
   const settingsTrigger = useRef<HTMLButtonElement>(null)
   const [previousPage, setPreviousPage] = useState<'Tasks' | 'Calendar'>('Tasks')
-  const [pendingClarify, setPendingClarify] = useState<{
-    listId: number
-    previousCommand: string
-    question: string
-  } | null>(null)
+  const [pendingClarify, setPendingClarify] = useState<PendingClarify | null>(null)
 
   function preferredList(lists: TaskList[]) {
     return lists.find(list => list.id === preferences.defaultList) ?? findInboxList(lists)
@@ -184,8 +182,9 @@ export function AppShell() {
     setFormError('')
   }
 
-  function hint(text: string, error = false) {
+  function hint(text: string, error = false, keepClarify = false) {
     setFeedback(text ? { text, error } : undefined)
+    if (!keepClarify) setPendingClarify(null)
   }
 
   function clearNotice() {
@@ -494,6 +493,7 @@ export function AppShell() {
     if (settingsSaving) return false
     const trigger = document.activeElement
     setFeedback(undefined)
+    setPendingClarify(null)
     setSettingsSaving(true)
     setSettingsError('')
     setSettingsNotice('')
@@ -706,7 +706,7 @@ export function AppShell() {
     voiceListIdRef.current = capturedListId
     setVoiceState('requesting')
     setRecordingSeconds(0)
-    hint('Requesting microphone access…')
+    hint('Requesting microphone access…', false, true)
 
     let stream: MediaStream
     try {
@@ -799,7 +799,7 @@ export function AppShell() {
       const abortController = new AbortController()
       voiceAbortRef.current = abortController
       setVoiceState('transcribing')
-      hint('Transcribing audio…')
+      hint('Transcribing audio…', false, true)
 
       const speechLang = settings?.speech_language && settings.speech_language !== 'auto'
         ? settings.speech_language
@@ -817,7 +817,7 @@ export function AppShell() {
             throw new Error('No speech detected. Try again or type your command.')
           }
           setCommand(cleaned)
-          hint('Transcript ready. Review and press Send.')
+          hint('Transcript ready. Review and press Send.', false, true)
           setNoticeAction(null)
         } catch (err) {
           if (!voiceGuard.current.isLatest(requestId)) return
@@ -875,7 +875,7 @@ export function AppShell() {
 
     setVoiceState('recording')
     setRecordingSeconds(0)
-    hint('Listening… Press Stop to transcribe or Escape to cancel.')
+    hint('Listening… Press Stop to transcribe or Escape to cancel.', false, true)
     const startedAt = Date.now()
     voiceTimerRef.current = window.setInterval(() => {
       if (!voiceGuard.current.isLatest(requestId)) {
@@ -960,13 +960,21 @@ export function AppShell() {
             ? (uk ? 'Яку саме задачу створити з цього файлу?' : 'Which single task should be drafted from this file?')
             : (uk ? 'Уточніть, будь ласка, яку одну задачу чи час ви маєте на увазі?' : 'Could you clarify which single task, action, or time you meant?')
         const question = result.question ?? fallback
-        hint(question)
-        if (mode === 'live' && result.candidates.length === 0) {
-          const priorCmd = activeClarify
-            ? [activeClarify.previous_command, submittedText].filter(Boolean).join(' ').slice(0, 500)
-            : submittedText
-          setPendingClarify({ listId, previousCommand: priorCmd, question })
+        const nextClarify = nextPendingClarify({
+          mode,
+          candidateCount: result.candidates.length,
+          hadActiveClarify: Boolean(activeClarify),
+          listId,
+          submittedText,
+          question,
+        })
+        if (nextClarify) {
+          hint(question, false, true)
+          setPendingClarify(nextClarify)
           setCommand('')
+        } else {
+          hint(question)
+          if (activeClarify) setCommand('')
         }
         return
       }
@@ -1166,7 +1174,12 @@ export function AppShell() {
           recordingSeconds={recordingSeconds}
           onEdit={text => {
             setCommand(text)
-            if (!text.trim()) voiceListIdRef.current = null
+            if (!text.trim()) {
+              voiceListIdRef.current = null
+              if (pendingClarify && feedback?.text !== pendingClarify.question) {
+                hint(pendingClarify.question, false, true)
+              }
+            }
             if (!pendingClarify) clearNotice()
           }}
           fileCount={files.length}

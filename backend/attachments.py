@@ -21,6 +21,7 @@ from .commands import (
     _is_negated_command,
     _is_status_question,
     _leading_intent,
+    _word_tokens,
     validate_task_draft,
 )
 from .providers import OpenAICommandProvider, ProviderResponseError
@@ -38,6 +39,20 @@ MIME = {
 SENSITIVE = re.compile(
     rb"-----BEGIN [A-Z ]*PRIVATE KEY|sk-[a-z0-9_-]{16,}|gh[pousr]_[a-z0-9]{20,}|"
     rb"(?:api[_-]?key|password|access[_-]?token|secret|authorization)[\"']?\s*[:=]\s*\S", re.I,
+)
+_ATTACHMENT_BLOCKED_LEADING = frozenset({
+    "delete", "trash", "complete", "mark",
+    "видали", "видалити", "прибери", "заверши", "виконай", "познач", "відміть", "закрий",
+})
+_MULTI_TASK_REQUEST = re.compile(
+    r"(?<!\w)("
+    r"(?:create|add|make|draft|extract|list|generate)\s+(?:all|every|each|multiple|several|\d+)\s+(?:tasks|todos|items)"
+    r"|(?:all|multiple|several)\s+(?:tasks|todos|items)"
+    r"|each\s+(?:task|todo|item)"
+    r"|(?:створи|створити|додай|додати|зроби|зробити|витягни|випиши)\s+(?:всі|усі|кілька|декілька|\d+)\s+(?:задач\w*|завдан\w*|таск\w*)"
+    r"|(?:всі|усі|кілька|декілька)\s+(?:задач[іи]?|завдан(?:ня|ь|нями)|таск[иів]?)"
+    r")(?!\w)",
+    re.I,
 )
 
 
@@ -204,15 +219,18 @@ def suggest_task(raw: bytearray, path: Path, provider: OpenAICommandProvider, pr
     cleaned = " ".join(body.text.split())
     # Allow files/screenshots alone (empty text) or natural text+files; block destructive, bulk, or unsafe text.
     if cleaned:
-        leading, _ = _leading_intent(cleaned)
+        leading, verb_idx = _leading_intent(cleaned)
+        tokens = _word_tokens(cleaned)
+        leading_verb = tokens[verb_idx] if verb_idx >= 0 else ""
         if (
             len(body.text.splitlines()) > 1
-            or leading in ("complete_todo", "delete_todo")
+            or (leading in ("complete_todo", "delete_todo") and leading_verb in _ATTACHMENT_BLOCKED_LEADING)
             or _is_negated_command(cleaned)
             or _is_status_question(cleaned)
             or _has_compound_action(cleaned)
             or BULK_COMMAND.search(cleaned)
-            or re.search(r"[#№;]|://|\b(tasks|todos|задачі|завданнями|усі|всі|each|multiple)\b", cleaned, re.I)
+            or _MULTI_TASK_REQUEST.search(cleaned)
+            or re.search(r"[#№;]|://", cleaned)
             or (body.local_date is None and _has_schedule_cue(cleaned))
         ):
             return clarify
@@ -221,7 +239,10 @@ def suggest_task(raw: bytearray, path: Path, provider: OpenAICommandProvider, pr
         prev = " ".join(body.clarify_context.previous_command.split())
         if (
             BULK_COMMAND.search(prev)
+            or _MULTI_TASK_REQUEST.search(prev)
             or _has_compound_action(prev)
+            or _is_negated_command(prev)
+            or _is_status_question(prev)
             or re.search(r"[#№;]|://", prev)
             or (body.local_date is None and _has_schedule_cue(prev))
         ):

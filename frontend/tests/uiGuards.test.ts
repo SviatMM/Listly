@@ -5,6 +5,7 @@ import {
   createLatestRequestGuard,
   formatRecoveryError,
   isReloadDisabled,
+  nextPendingClarify,
   restoreFocus,
   runLatestRefresh,
   shouldRestoreCommandFocus,
@@ -295,5 +296,60 @@ test('formatRecoveryError keeps HTTP status and timeout context without hiding e
   assert.equal(
     formatRecoveryError(new Error('   '), 'Command result uncertain.'),
     'Command result uncertain.',
+  )
+})
+
+test('nextPendingClarify enforces strict 1-turn limit and code-point safe truncation', () => {
+  // First live clarify with no candidates opens a single bounded clarify turn.
+  const emojiText = 'a'.repeat(499) + '🏃‍♂️extra'
+  const first = nextPendingClarify({
+    mode: 'live',
+    candidateCount: 0,
+    hadActiveClarify: false,
+    listId: 1,
+    submittedText: emojiText,
+    question: '11:00 AM or 11:00 PM?',
+  })
+  assert.ok(first)
+  assert.equal(Array.from(first.previousCommand).length, 500)
+  // Must never produce a lone UTF-16 surrogate pair half.
+  assert.equal(first.previousCommand.isWellFormed(), true)
+  assert.equal(first.previousCommand.endsWith('🏃'), true)
+
+  // Second consecutive clarify terminates the 1-turn context instead of chaining into chat.
+  assert.equal(
+    nextPendingClarify({
+      mode: 'live',
+      candidateCount: 0,
+      hadActiveClarify: true,
+      listId: 1,
+      submittedText: 'still unsure',
+      question: 'Could you clarify?',
+    }),
+    null,
+  )
+
+  // Demo mode and candidate-selection clarifies do not arm pendingClarify.
+  assert.equal(
+    nextPendingClarify({
+      mode: 'mock',
+      candidateCount: 0,
+      hadActiveClarify: false,
+      listId: 1,
+      submittedText: 'add milk',
+      question: 'Which task?',
+    }),
+    null,
+  )
+  assert.equal(
+    nextPendingClarify({
+      mode: 'live',
+      candidateCount: 2,
+      hadActiveClarify: false,
+      listId: 1,
+      submittedText: 'complete tea',
+      question: 'Which task?',
+    }),
+    null,
   )
 })

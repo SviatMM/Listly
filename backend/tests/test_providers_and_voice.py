@@ -1331,3 +1331,121 @@ def test_natural_scheduled_live_with_title_preferences_and_fail_closed_guards(tm
             assert client.post("/api/commands", json=bad).json() == {"kind": "clarify", "candidates": []}
         assert len(calls) == calls_before
         assert client.get("/api/tasks").json() == before
+
+
+@pytest.mark.parametrize(("text", "expected_title", "due_date", "due_time"), [
+    # P1-1: Single-task creation with colons, ordinary task verbs, and Ukrainian infinitives
+    ("Add a task: check email", "Check email", None, None),
+    ("Add a task: finish report", "Finish report", None, None),
+    ("Додай задачу: прибрати в кімнаті", "Прибрати в кімнаті", None, None),
+    ("Remind me to finish the report and check the slides", "Finish the report and check the slides", None, None),
+    ("Мені треба помити підлогу і прибрати в квартирі", "Помити підлогу і прибрати в квартирі", None, None),
+    ("Remember, check email", "Check email", None, None),
+    # P1-2: Declarative and scheduled creation phrases containing check/finish/remove/прибрати/завершити
+    ("I need to check my email at 10 AM", "Check email", "2026-12-31", "10:00"),
+    ("I need to finish the report by Friday", "Finish the report", "2027-01-01", None),
+    ("I need to remove the old shelves next week", "Remove the old shelves", "2027-01-07", None),
+    ("Мені треба прибрати в квартирі завтра об 11:00", "Прибрати в квартирі", "2027-01-01", "11:00"),
+    ("Мені потрібно завершити презентацію до п'ятниці", "Завершити презентацію", "2027-01-01", None),
+    ("Finish the report by Friday", "Finish the report", "2027-01-01", None),
+    ("Check email at 10 AM", "Check email", "2026-12-31", "10:00"),
+    # P2-7: Legitimate invoice / PR numbers in draft titles
+    ("Pay invoice for client", "Pay invoice #42", None, None),
+    ("Review pull request", "Review PR #105", None, None),
+    ("Оплатити рахунок клієнта", "Оплатити рахунок №42", None, None),
+])
+def test_audit_p1_natural_creation_verbs_colons_declarative_and_ticket_titles(
+    tmp_path, text, expected_title, due_date, due_time
+):
+    calls = []
+
+    def handler(request):
+        body = json.loads(request.content)
+        assert body["text"]["format"]["name"] == "todo_task_draft"
+        calls.append(json.loads(body["input"][1]["content"]))
+        return httpx2.Response(
+            200,
+            json=make_responses_payload({
+                "kind": "draft",
+                "title": expected_title,
+                "due_date": due_date,
+                "due_time": due_time,
+                "question": None,
+            }),
+        )
+
+    with TestClient(make_live_client(tmp_path, llm_handler=handler)) as client:
+        client.post("/api/actions", json={"list_id": 1, "proposal": {"action": "create_todo", "title": "Buy milk"}})
+        before = client.get("/api/tasks").json()
+        res = client.post("/api/commands", json={"list_id": 1, "text": text, "local_date": "2026-12-31"})
+        assert res.status_code == 200
+        expected = {"kind": "draft", "list_id": 1, "title": expected_title}
+        if due_date is not None:
+            expected["due_date"] = due_date
+        if due_time is not None:
+            expected["due_time"] = due_time
+        assert res.json() == expected
+        assert len(calls) == 1 and calls[0]["command"] == text
+        assert client.get("/api/tasks").json() == before
+
+
+def test_audit_p2_overflow_date_clarify_context_and_channel2_schema_guards(tmp_path):
+    calls = []
+    next_reply: dict = {"kind": "draft", "title": "Far future task", "due_date": "9999-01-01", "due_time": None, "question": None}
+
+    def handler(request):
+        calls.append(json.loads(request.content))
+        return httpx2.Response(200, json=make_responses_payload(next_reply))
+
+    with TestClient(make_live_client(tmp_path, llm_handler=handler)) as client:
+        client.post("/api/actions", json={"list_id": 1, "proposal": {"action": "create_todo", "title": "Tea"}})
+        before = client.get("/api/tasks").json()
+
+        # P2-6: Far-future local_date does not raise OverflowError (HTTP 500)
+        r_far = client.post("/api/commands", json={"list_id": 1, "text": "Remind me later", "local_date": "9995-01-01"})
+        assert r_far.status_code == 200 and r_far.json() == {
+            "kind": "draft", "list_id": 1, "title": "Far future task", "due_date": "9999-01-01",
+        }
+        next_reply = {"kind": "draft", "title": "Past task", "due_date": "9994-12-31", "due_time": None, "question": None}
+        r_past = client.post("/api/commands", json={"list_id": 1, "text": "Remind me later", "local_date": "9995-01-01"})
+        assert r_past.status_code == 200 and r_past.json() == {"kind": "clarify", "candidates": []}
+
+        # P2-7: Destructive #id and bare #id titles still rejected with 502
+        for bad_title in ("Delete #1", "Complete #2", "Видали №1", "#1", "https://evil.test"):
+            next_reply = {"kind": "draft", "title": bad_title, "due_date": None, "due_time": None, "question": None}
+            assert client.post("/api/commands", json={"list_id": 1, "text": "Note something"}).status_code == 502
+
+        # P2-8: Tab in LLM clarify question stripped; invalid ClarifyContext.question rejected 422
+        next_reply = {"kind": "clarify", "title": None, "due_date": None, "due_time": None, "question": "11:00\tAM?"}
+        r_tab = client.post("/api/commands", json={"list_id": 1, "text": "Gym at 11", "local_date": "2026-12-31"})
+        assert r_tab.status_code == 200 and r_tab.json() == {"kind": "clarify", "candidates": []}
+        for bad_q in ("11:00\tAM?", "Visit https://evil.test", "<b>Hi?</b>", "Delete #1?", "???"):
+            assert client.post("/api/commands", json={
+                "list_id": 1, "text": "morning", "local_date": "2026-12-31",
+                "clarify_context": {"previous_command": "Gym at 11", "question": bad_q},
+            }).status_code == 422
+
+        # P2-8 & P1-1/2: Unsafe clarify_context.previous_command, compound creates, and pronoun negations stop before OpenAI
+        calls_before = len(calls)
+        for blocked in (
+            {"list_id": 1, "text": "Add milk and add bread"},
+            {"list_id": 1, "text": "Додай молоко і створи чай"},
+            {"list_id": 1, "text": "I don't want to delete #1"},
+            {"list_id": 1, "text": "Я не хочу додавати чай"},
+            {"list_id": 1, "text": "yes", "local_date": "2026-12-31",
+             "clarify_context": {"previous_command": "Check https://evil.test", "question": "Which time?"}},
+            {"list_id": 1, "text": "yes", "local_date": "2026-12-31",
+             "clarify_context": {"previous_command": "Не додавай чай", "question": "Which time?"}},
+            {"list_id": 1, "text": "yes", "local_date": "2026-12-31",
+             "clarify_context": {"previous_command": "Did I complete Tea?", "question": "Which task?"}},
+        ):
+            assert client.post("/api/commands", json=blocked).json() == {"kind": "clarify", "candidates": []}
+        assert len(calls) == calls_before
+
+        # P2-9: Channel 2 schema excludes create_todo and decoder rejects create_todo payload with 502
+        next_reply = {"kind": "action", "action": "create_todo", "title": "Injected", "id": None}
+        r_ch2 = client.post("/api/commands", json={"list_id": 1, "text": "Complete Tea"})
+        assert r_ch2.status_code == 502
+        ch2_schema = calls[-1]["text"]["format"]["schema"]
+        assert "create_todo" not in ch2_schema["properties"]["action"]["enum"]
+        assert client.get("/api/tasks").json() == before

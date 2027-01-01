@@ -10,14 +10,7 @@ from .config import DEFAULT_OPENAI_BASE_URL
 
 
 class CommandProvider(Protocol):
-    def propose(
-        self,
-        text: str,
-        candidates: list[dict],
-        *,
-        instructions: str = "",
-        local_date: str | None = None,
-    ) -> Any: ...
+    def propose(self, text: str, candidates: list[dict]) -> Any: ...
 
 
 class Transcriber(Protocol):
@@ -67,7 +60,7 @@ PROPOSAL_JSON_SCHEMA: dict[str, Any] = {
         "kind": {"type": "string", "enum": ["action", "clarify"]},
         "action": {
             "type": ["string", "null"],
-            "enum": ["create_todo", "complete_todo", "delete_todo", None],
+            "enum": ["complete_todo", "delete_todo", None],
         },
         "title": {"type": ["string", "null"]},
         "id": {"type": ["integer", "null"]},
@@ -246,16 +239,12 @@ def _decode_openai_proposal(raw_text: str) -> dict[str, Any]:
     if kind == "clarify":
         if action in ("complete_todo", "delete_todo"):
             return {"kind": "clarify", "action": action}
-        if action in (None, "create_todo"):
+        if action is None:
             return {"kind": "clarify"}
         raise ProviderResponseError("Invalid command proposal.")
 
     if kind != "action":
         raise ProviderResponseError("Invalid command proposal.")
-    if action == "create_todo":
-        if task_id is not None:
-            raise ProviderResponseError("Invalid command proposal.")
-        return {"action": "create_todo", "title": title}
     if action in ("complete_todo", "delete_todo"):
         if title is not None:
             raise ProviderResponseError("Invalid command proposal.")
@@ -323,14 +312,7 @@ class OpenAICommandProvider:
             return {"kind": "clarify"}
         return _decode_draft_proposal(raw_text)
 
-    def propose(
-        self,
-        text: str,
-        candidates: list[dict],
-        *,
-        instructions: str = "",
-        local_date: str | None = None,
-    ) -> dict[str, Any]:
+    def propose(self, text: str, candidates: list[dict]) -> dict[str, Any]:
         if not self.api_key or not self.model:
             raise ProviderUnavailableError(
                 "Live AI command provider is not configured on the server."

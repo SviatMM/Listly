@@ -95,3 +95,27 @@ export function formatRecoveryError(err: unknown, fallback: string): string {
   }
   return fallback
 }
+
+export type PendingClarify = {
+  listId: number
+  previousCommand: string
+  question: string
+}
+
+export function nextPendingClarify(params: {
+  mode: 'mock' | 'live' | undefined
+  candidateCount: number
+  hadActiveClarify: boolean
+  listId: number
+  submittedText: string
+  question: string
+}): PendingClarify | null {
+  if (params.mode !== 'live' || params.candidateCount > 0 || params.hadActiveClarify) {
+    return null
+  }
+  return {
+    listId: params.listId,
+    previousCommand: Array.from(params.submittedText).slice(0, 500).join(''),
+    question: params.question,
+  }
+}

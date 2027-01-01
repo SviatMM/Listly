@@ -118,10 +118,20 @@ class ClarifyContext(BaseModel):
     @field_validator("question")
     @classmethod
     def validate_question(cls, value: str) -> str:
-        if _has_surrogate(value) or _FORBIDDEN_CMD_CHARS.search(value) or len(value.splitlines()) != 1:
+        if (
+            _has_surrogate(value)
+            or _FORBIDDEN_CMD_CHARS.search(value)
+            or "\t" in value
+            or len(value.splitlines()) != 1
+        ):
             raise ValueError("Invalid clarification question.")
-        cleaned = value.strip()
-        if not cleaned:
+        cleaned = " ".join(value.split()).strip()
+        if (
+            not cleaned
+            or len(cleaned) > MAX_CLARIFY_QUESTION
+            or not any(ch.isalnum() for ch in cleaned)
+            or re.search(r"://|[<>]|[#№]\d", cleaned)
+        ):
             raise ValueError("Invalid clarification question.")
         return cleaned
 
