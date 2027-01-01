@@ -92,6 +92,7 @@ export function TaskNavigation({
             onClick={() => navigate(key === 'Settings' ? 'General' : key)}>
             <Icon name={key === 'Settings' ? 'settings' : key === 'Tasks' ? 'tasks' : 'calendar'}
               size={key === 'Settings' ? 20 : 23} />
+            <span className="mobile-label">{label}</span>
           </button>
         ))}
       </nav>
@@ -100,7 +101,10 @@ export function TaskNavigation({
           <>
             <div className="sidebar-title">
               <button type="button" aria-label={t.allTasks} title={t.allTasks} disabled={busy}
-                aria-current={view === 'all' ? 'page' : undefined} onClick={() => selectView('all')}>{t.tasks}</button>
+                aria-current={view === 'all' ? 'page' : undefined} onClick={() => selectView('all')}>
+                <span className="desktop-label">{t.tasks}</span>
+                <span className="mobile-label">{t.all}</span>
+              </button>
               <Inactive icon="plus" label={t.addList} title={t.unavailableSuffix(t.addList)} />
             </div>
             {lists.length > 0 && <div className="sidebar-section-label">{t.myLists}</div>}

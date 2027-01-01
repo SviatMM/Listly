@@ -1,10 +1,17 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useSyncExternalStore } from 'react'
 import type { Todo } from './api'
 import { getMessages } from './i18n.ts'
 import { Icon } from './icons'
 import type { InterfaceLanguage } from './preferences'
 import { addDaysIso, formatDisplayTime, formatHeaderDate, selectWeek } from './taskViews'
 import './calendar.css'
+
+const compactWidth = window.matchMedia('(max-width: 820px)')
+
+function subscribeWidth(onChange: () => void) {
+  compactWidth.addEventListener('change', onChange)
+  return () => compactWidth.removeEventListener('change', onChange)
+}
 
 function hourLabel(hour: number, use24: boolean) {
   if (use24) return String(hour).padStart(2, '0') + ':00'
@@ -24,21 +31,30 @@ export function Calendar({ todos, today, listId, use24, anchor, setAnchor, lang 
   const t = m.calendar
   const weekdays = m.dates.weekdaysCal
   const week = selectWeek(todos, anchor ?? today, listId, lang)
+  const agenda = useSyncExternalStore(subscribeWidth, () => compactWidth.matches)
   const grid = useRef<HTMLDivElement>(null)
   const current = week.days.findIndex(day => day.date === today)
   useEffect(() => {
     const el = grid.current
-    if (!el) return
+    if (!el || agenda) return
     const width = el.querySelector('.week-day')?.clientWidth ?? 0
     el.scrollLeft = current < 0 ? 0 : width * current - (el.clientWidth - width - 56) / 2
-  }, [current, week.start])
+  }, [agenda, current, week.start])
+
+  function dayLabel(date: string, index: number) {
+    return (
+      <div key={date} className="week-day" aria-current={date === today ? 'date' : undefined}>
+        {weekdays[index]}<time dateTime={date}>{Number(date.slice(-2))}</time>
+      </div>
+    )
+  }
 
   function card(task: Todo, offset = 0) {
     const time = task.due_time && formatDisplayTime(task.due_time, use24)
     return (
       <li key={task.id} className="deadline" title={task.title} style={{ marginTop: offset }}>
         <strong>{task.title}</strong>
-        {time && <time dateTime={task.due_date + 'T' + task.due_time}>{time}</time>}
+        {time ? <time dateTime={task.due_date + 'T' + task.due_time}>{time}</time> : agenda && <span>{t.allDay}</span>}
       </li>
     )
   }
@@ -61,15 +77,20 @@ export function Calendar({ todos, today, listId, use24, anchor, setAnchor, lang 
           <Icon name="chevronRight" />
         </button>
       </header>
-      <div className="week-scroll" ref={grid} role="region" aria-label={t.deadlinesByDay} tabIndex={0}>
-        <div className="week-grid">
+      <div className={agenda ? 'week-agenda' : 'week-scroll'} ref={grid} role="region"
+        aria-label={t.deadlinesByDay} tabIndex={agenda ? undefined : 0}>
+        {agenda ? week.days.map((day, index) => (
+          <div className="agenda-day" key={day.date}>
+            {dayLabel(day.date, index)}
+            <ul aria-label={formatHeaderDate(day.date, lang)}>
+              {day.allDay.map(task => card(task))}
+              {day.timed.map(({ task }) => card(task))}
+            </ul>
+          </div>
+        )) : <div className="week-grid">
           <div className="week-band week-days">
             <span />
-            {week.days.map(({ date }, index) => (
-              <div key={date} className="week-day" aria-current={date === today ? 'date' : undefined}>
-                {weekdays[index]}<time dateTime={date}>{Number(date.slice(-2))}</time>
-              </div>
-            ))}
+            {week.days.map(({ date }, index) => dayLabel(date, index))}
           </div>
           {week.hasAllDay && (
             <div className="week-band all-day">
@@ -100,7 +121,7 @@ export function Calendar({ todos, today, listId, use24, anchor, setAnchor, lang 
               )
             })}
           </div>
-        </div>
+        </div>}
       </div>
     </section>
   )

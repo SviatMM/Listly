@@ -59,6 +59,23 @@
 .deadline strong { display: block; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .all-day strong { white-space: normal; overflow-wrap: anywhere; }
 .deadline time { color: var(--ink-2); font-size: 11px; }
+.week-agenda { margin-top: 16px; }
+.agenda-day {
+  display: grid;
+  grid-template-columns: 36px minmax(0, 1fr);
+  align-items: start;
+  gap: 12px;
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+}
+.agenda-day .week-day { text-align: center; font-size: 12px; color: var(--ink-2); }
+.agenda-day .week-day time { margin-top: 0; }
+.agenda-day ul { display: grid; gap: 5px; padding: 0; list-style: none; }
+.agenda-day ul:empty::before { content: '—'; color: var(--ink-3); align-self: center; }
+.agenda-day .deadline { height: auto; margin: 0; padding: 7px 10px; }
+.agenda-day strong { white-space: normal; overflow-wrap: anywhere; }
+.agenda-day .deadline :is(time, span) { color: var(--ink-2); font-size: 12px; }
+
 @media (max-width: 1000px) {
   .week-scroll { margin-right: 0; }
 }
@@ -66,5 +83,4 @@
   .week-header { flex-wrap: wrap; }
   .week-header .workspace-title-block { min-width: 100%; }
   .week-header .secondary-button { margin-right: auto; }
-  .week-scroll { margin-top: 20px; }
 }

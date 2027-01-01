@@ -174,12 +174,21 @@ describe('theme presets swatches and contrast', () => {
       assert.ok(contrastRatio('#FFFFFF', hoverMatch[1]) >= 4.5, `${id}.light --accent-hover contrast < 4.5`)
       assert.ok(contrastRatio('#FFFFFF', hoverMatch[2]) >= 4.5, `${id}.dark --accent-hover contrast < 4.5`)
     }
-    assert.ok(css.includes('#sidebar[data-section="settings"] svg'), 'Mobile settings icon rule must use language-independent data-section')
-    assert.equal(css.includes('#sidebar[aria-label="settings views"]'), false, 'Do not couple CSS to English aria-label')
   })
 })
 
 describe('English and Ukrainian interface localization', () => {
+  it('keeps mobile views visible without using translated navigation labels as CSS selectors', () => {
+    const css = readFileSync(new URL('../src/style.css', import.meta.url), 'utf8')
+    const mobile = css.slice(css.indexOf('@media (max-width: 820px)'))
+    assert.doesNotMatch(css, /#sidebar\s*\[aria-label/i)
+    assert.match(mobile, /#sidebar svg[^{}]*\{[^}]*display:\s*none/)
+    assert.match(mobile, /#sidebar\s*\{[^}]*flex-wrap:\s*wrap/)
+    assert.match(mobile, /\.mobile-label\s*\{[^}]*display:\s*inline/)
+    assert.equal(getMessages('en').nav.all, 'All')
+    assert.equal(getMessages('uk').nav.all, 'Усі')
+  })
+
   it('maintains complete key parity between en and uk message catalogs', () => {
     const en = getMessages('en')
     const uk = getMessages('uk')

@@ -33,6 +33,7 @@ const en = {
     calendar: 'Calendar',
     settings: 'Settings',
     viewsAria: (section: 'Tasks' | 'Calendar' | 'Settings') => `${section} views`,
+    all: 'All',
     allTasks: 'All tasks',
     addList: 'Add list',
     myLists: 'My lists',
@@ -348,6 +349,7 @@ const uk: Messages = {
     viewsAria: (section: 'Tasks' | 'Calendar' | 'Settings') => (
       section === 'Tasks' ? 'Подання задач' : section === 'Calendar' ? 'Подання календаря' : 'Розділи налаштувань'
     ),
+    all: 'Усі',
     allTasks: 'Усі задачі',
     addList: 'Додати список',
     myLists: 'Мої списки',
