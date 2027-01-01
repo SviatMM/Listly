@@ -1,6 +1,6 @@
 # Voice To-Do Assistant — архітектурна карта
 
-У v0.2.0 прийнято ручні дії й Trash. У v0.3.0 додано текстові команди через детермінований mock, у v0.3.1 — hardening вводу й таймаутів. У v0.4.0 (#4, offline audit) додано серверний конфіг, провайдер-незалежні інтерфейси LLM/STT, адаптер OpenAI REST, `POST /api/transcribe` і диктовку в острівці. Назви блоків схем позначають операції, точні функції описано в §03–06. [Explorer](explorer.html) · [План](../PLAN.md) · [Репетиція](../DEFENSE.md).
+У v0.2.0 прийнято ручні дії й Trash. У v0.3.0 додано текстові команди через детермінований mock, у v0.3.1 — hardening вводу й таймаутів. У v0.4.0 (#4, offline audit) додано серверний конфіг, провайдер-незалежні інтерфейси LLM/STT, адаптер OpenAI REST, `POST /api/transcribe` і диктовку в острівці. У кандидаті `#5` (`feat/5-ux-and-settings`) додано Calendar, 4-вкладкові Settings (server-only ключ), EN/UK локалізацію, 3 палітри, LLM-first чернетки, одноразові вкладення (`POST /api/commands/attachments`) і модульний рефакторинг. Назви блоків схем позначають операції, точні функції описано в §03–06. [Explorer](explorer.html) · [План](../PLAN.md) · [Репетиція](../DEFENSE.md).
 
 ## 01 · Межі системи
 
@@ -45,21 +45,22 @@ flowchart LR
  N -.-> W["Calendar · #5"]
 ```
 
-У `frontend/src/AppShell.tsx` зберігаються snapshot, view, чернетки команди й форми, choices, pendingDelete, стан голосу (`idle` / `requesting` / `recording` / `transcribing`) та статус. `TaskIsland` передає текст у `runCommand(choice?)`, а мікрофон запускає `startVoice`/`stopVoice`/`cancelVoice` із помічниками у `frontend/src/voice.ts`. Транскрипт із `/api/transcribe` лише підставляється в чернетку для явного Send (із фіксацією списку й скасуванням при навігації). `api.ts` виконує HTTP з повним deadline і зовнішнім `AbortSignal` для Cancel. Якщо обрано конкретний список, команда стосується його, інакше використовується типовий список, за замовчуванням Inbox. `taskViews.ts` обчислює подання через `selectTaskStream`, `selectUpcomingGroups` та `viewIncludesTask`. `TaskRow` зберігає лише стан меню. Ручне завершення і текстова команда використовують `showCompletion`, а видалення — один `DeleteConfirmDialog`.
+У `frontend/src/AppShell.tsx` зберігаються snapshot, view, чернетки команди й форми, choices, pendingDelete, локальні вподобання та статус, а життєвий цикл мікрофона (`idle` / `requesting` / `recording` / `transcribing`, `MediaRecorder`, `AbortController`, тихе скасування) винесено в `frontend/src/useVoiceDictation.ts` із помічниками у `frontend/src/voice.ts`. `TaskIsland` (`island.css`) передає текст і файли в `runCommand(choice?)`, а `TaskWorkspace.tsx` рендерить заголовок і список задач. Транскрипт із `/api/transcribe` лише дописується в чернетку (`appendTranscript`) для явного Send (із фіксацією списку й скасуванням при навігації). `api.ts` виконує HTTP з повним deadline і зовнішнім `AbortSignal` для Cancel. Якщо обрано конкретний список, команда стосується його, інакше використовується типовий список, за замовчуванням Inbox. `taskViews.ts` обчислює подання через `selectTaskStream`, `selectUpcomingGroups`, `selectWeek` та `viewIncludesTask`. `TaskRow` зберігає лише стан меню. `DateTimeControls.tsx` (`pickers.css`) інкапсулює пікери списку, дати й часу. Ручне завершення і текстова команда використовують `showCompletion`, а видалення — один `DeleteConfirmDialog`.
 
-У #5 `TaskNavigation` перемикає Tasks, Calendar і чотири категорії `Settings`. `preferences.ts` зберігає в браузері лише тему, формат часу та ID списку. Моделі, режим і мова STT належать серверу. Після завершення `showCompletion` оголошує підтверджений результат через прихований статус без переходу.
+У #5 `TaskNavigation` перемикає Tasks, Calendar і чотири категорії `Settings`. `preferences.ts` зберігає в браузері п’ять вподобань: тему (`System`/`Light`/`Dark`), палітру (`novastory`/`paper`/`sage`), мову інтерфейсу (`en`/`uk`), формат часу 12/24 h та ID типового списку. Режим, ключ, моделі, інструкції й мова STT належать серверу. Після завершення `showCompletion` оголошує підтверджений результат через прихований статус без переходу.
 
 ## 04 · FastAPI і контракти
 
-`backend/main.py` читає `backend/.env` (або `TODO_ENV_PATH`) і змінні оточення через `backend/config.py` (`Settings.from_env` + `RuntimeSettings`) та створює app. `backend/app.py` містить `create_app(path, propose_fn, settings, transcriber, env_file)`, lifespan, маршрути `/api`, перевірку локального `Origin`/`Sec-Fetch-Site` на `/api/settings`, `/api/commands`, `/api/transcribe`, `/api/actions` і `/api/confirmations`, і JSON-обробники помилок. `backend/providers.py` визначає протоколи `CommandProvider` і `Transcriber` та мінімальний REST-адаптер OpenAI (`httpx2`, `verify=True`, `follow_redirects=False`, без ретраїв). `backend/audio.py` потоково читає multipart у пам’яті (ліміт 5 МБ, без запису на диск) і перевіряє MIME, magic bytes та тишу PCM WAV. JSON за замовчуванням, без невідомих ключів і неявного приведення типів. Успішна відповідь 200. Нижче повний мінімальний API.
+`backend/main.py` читає `backend/.env` (або `TODO_ENV_PATH`) і змінні оточення через `backend/config.py` (`Settings.from_env` + `RuntimeSettings`) та створює app. `backend/app.py` містить `create_app(path, propose_fn, settings, transcriber, env_file)`, lifespan, маршрути `/api`, перевірку локального `Origin`/`Sec-Fetch-Site` на `/api/settings`, `/api/commands`, `/api/commands/attachments`, `/api/transcribe`, `/api/actions` і `/api/confirmations`, і JSON-обробники помилок. `backend/providers.py` визначає протоколи `CommandProvider` і `Transcriber` та мінімальний REST-адаптер OpenAI (`httpx2`, `verify=True`, `follow_redirects=False`, без ретраїв). `backend/audio.py` потоково читає multipart у пам’яті (ліміт 5 МБ, без запису на диск) і перевіряє MIME, magic bytes та тишу PCM WAV. `backend/attachments.py` валідує до 3 одноразових файлів по 5 MiB (зображення, PDF, обмежено розпакований DOCX, MD/JSON/TXT) без запису на диск і без доступу до виконавця дій. `backend/demo_schedule.py` ізолює офлайн-парсер сьогодні/завтра й явного часу для Demo. JSON за замовчуванням, без невідомих ключів і неявного приведення типів. Успішна відповідь 200. Нижче повний мінімальний API.
 
 | Метод і шлях | Вхід | Виклик → відповідь |
 |---|---|---|
 | GET /api/tasks | без тіла | `read_snapshot(path, mode)` → Snapshot |
 | GET /api/settings | без тіла (`Origin`/`Sec-Fetch-Site` check) | `RuntimeSettings.public_status()` → безпечні статуси (`Cache-Control: no-store`, без ключа) |
-| PUT /api/settings | `{action_mode?, api_key?, clear_api_key?, model_name?, stt_model?, speech_language?}` | `RuntimeSettings.update(...)` → атомарний `backend/.env` (`0600`) → безпечні статуси (`no-store`) |
+| PUT /api/settings | `{action_mode?, api_key?, clear_api_key?, model_name?, stt_model?, speech_language?, instructions?}` | `RuntimeSettings.update(...)` → атомарний `backend/.env` (`0600`) → безпечні статуси (`no-store`) |
 | POST /api/transcribe | multipart `audio` (до 5 МБ, magic bytes), опційно `language` (`uk`/`en`) | `read_bounded_audio_request` → `Transcriber.transcribe` → `{text}` |
-| POST /api/commands | `{text, list_id}` | `handle_command(body, actions, provider, mode)` → Result |
+| POST /api/commands | `{text, list_id, local_date?, clarify_context?}` | `handle_command(body, actions, provider, mode, instructions)` → Result |
+| POST /api/commands/attachments | `{list_id, text?, local_date?, clarify_context?, files[1..3]}` (Live-only, `no-store`) | `attachments.suggest_task(...)` → review-only `draft` або `clarify` |
 | POST /api/actions | `{list_id, proposal, version?}` | `Actions.execute(body)` → Result |
 | POST /api/confirmations | `{token, accept}` | `Actions.confirm(body)` → Result |
 
@@ -79,6 +80,7 @@ Result розрізняє поле kind. Нижче наведені всі фо
 
 ```json
 [
+ {"kind":"draft","list_id":1,"title":"Піти в зал","due_date":"2027-01-02","due_time":"10:00"},
  {"kind":"applied","action":"complete_todo","list_id":1,"id":13},
  {"kind":"unchanged","id":13},
  {"kind":"clarify","action":"complete_todo","candidates":[{"id":11,"title":"Звіт за квітень","version":1},{"id":12,"title":"Звіт за травень","version":1}]},
@@ -87,7 +89,7 @@ Result розрізняє поле kind. Нижче наведені всі фо
 ]
 ```
 
-Помилка {code, message} без сирих даних постачальника. 422 invalid_request для тіла, 404 not_found для відсутньої цілі, 409 conflict для версії чи нечинного token, 502 invalid_provider_response для зламаної відповіді, 429 rate_limit, 504 timeout, 503 unavailable при недоступності, 500 storage_error при помилці БД з rollback. Порожній результат STT → 422 no_speech. За невизначеного наміру clarify з порожнім масивом просить перефразувати. Для непорожнього списку кандидатів додано action, щоб клієнт показав потрібну дію без повторного розбору тексту. Коди 429, 503, 504 і no_speech стосуються майбутніх провайдерів.
+Помилка {code, message} без сирих даних постачальника. 422 invalid_request / invalid_attachment для тіла чи файлів, 413 payload_too_large для перевищення ліміту байтів, 404 not_found для відсутньої цілі, 409 conflict для версії чи нечинного token, 502 invalid_provider_response для зламаної відповіді, 429 rate_limit, 504 timeout, 503 unavailable при недоступності, 500 storage_error при помилці БД з rollback. Порожній результат STT → 422 no_speech. За невизначеного наміру clarify з порожнім масивом повертає стисле уточнення (або просить перефразувати). Для непорожнього списку кандидатів додано action, щоб клієнт показав потрібну дію без повторного розбору тексту. Коди 429, 503, 504 і no_speech реалізовано в `providers.py` та `audio.py` (перевірено offline на `MockTransport`).
 
 ```mermaid
 flowchart LR
@@ -152,10 +154,10 @@ flowchart LR
 | Завершити | `{"action":"complete_todo","id":13}` |
 | Видалити | `{"action":"delete_todo","id":12}` |
 
-1. `command_candidates(path, list_id)` читає ID, назви й версії невидалених задач поточного списку. У `mock`-режимі `propose(text, candidates)` працює локально без ключів. У `live`-режимі `OpenAICommandProvider` отримує лише обмежений список `[{id, title}]` (до 100 задач / 12 КБ, без версій, описів, дат, інших списків і Trash) та пропонує JSON за strict-схемою.
-2. `PROPOSAL.validate_python(raw, strict=True)` незалежно допускає лише `CreateProposal` або `TaskSelection`. Заборонено масиви, зайві поля, нечислові та недодатні ID. Помилка пропозиції дає `502`, помилка вхідного `CommandRequest` — `422`.
-3. `handle_command(body, actions, provider, mode)` до виклику провайдера блокує багаторядкові, складені й масові (`видали всі`, `очисти список`, `delete all`) команди. Після відповіді перевіряє узгодженість наміру та обґрунтованість назви текстом користувача (нормалізація NFC, регістру, пробілів і апострофів). Запити створення з часом потребують форми.
-4. Для `complete`/`delete` сервер перечитує кандидатів. Невідомий ID, чужий список або Trash дають `404`. Зміна набору чи версій під час запиту дає `409`. Потрібен єдиний точний збіг назви в тексті або явне `#13`/`№13`. Інший наявний ID, частковий збіг або дублікати повертають `clarify` з `{id, title, version}`. Вибір надсилає ID та версію через `/api/actions`. Видалення завжди йде через одноразовий `preview` + `/api/confirmations`.
+1. **Канал створення (`draft`, без прямих записів у Live):** у `live`-режимі природні фрази створення (`propose_draft`) та файли (`suggest_from_files`) використовують `DRAFT_JSON_SCHEMA` (фізично без `id` і без `complete_todo`/`delete_todo`) і не отримують наявні задачі. Сервер перевіряє пропозицію через `validate_task_draft` (однорядковий заголовок, календарні межі, безпечне питання уточнення ≤ 160 символів) і повертає `kind: "draft"` у ручну форму або 1-кроковий `clarify`. У `mock`-режимі `demo_schedule.py` аналогічно готує чернетку для сьогодні/завтра з явним часом, а прості команди `додай/add` виконує локальний `propose`.
+2. **Канал завершення/видалення (`complete_todo` / `delete_todo`):** `command_candidates(path, list_id)` читає ID, назви й версії невидалених задач поточного списку. У `live`-режимі `OpenAICommandProvider.propose` отримує лише обмежений список `[{id, title}]` (до 100 задач / 12 КБ, без версій, описів, дат, інших списків і Trash) та пропонує JSON за `PROPOSAL_JSON_SCHEMA`.
+3. `PROPOSAL.validate_python(raw, strict=True)` незалежно допускає лише `CreateProposal` або `TaskSelection`. Заборонено масиви, зайві поля, нечислові та недодатні ID. Помилка пропозиції дає `502`, помилка вхідного `CommandRequest` — `422`. До виклику провайдера `handle_command` блокує багаторядкові, складені, заперечені/виключні (`не чай`, `except #1`) та масові (`видали всі`, `очисти список`, `delete all`) команди.
+4. Для `complete`/`delete` сервер перечитує кандидатів. Невідомий ID, чужий список або Trash дають `404`. Зміна набору чи версій під час запиту дає `409`. Потрібен єдиний точний збіг назви в дозволених обгортках або явне `#13`/`№13`. Інший наявний ID, частковий збіг або дублікати повертають `clarify` з `{id, title, version}`. Вибір надсилає ID та версію через `/api/actions`. Видалення завжди йде через одноразовий `preview` + `/api/confirmations`.
 
 ## 07 · Чотири операції й відновлення
 
@@ -288,7 +290,7 @@ flowchart LR
  F -->|окремо| S["STT"]
 ```
 
-1. Запуск FastAPI та React описано у [README](../README.md). Звичайний запуск основний, Compose опційно з каталогом даних. Окремий сервер SQLite не потрібний.
+1. Запуск FastAPI (`backend/requirements.txt`), тестів (`backend/requirements-dev.txt`) та React описано у [README](../README.md). Звичайний запуск основний, Compose опційно з каталогом даних. Окремий сервер SQLite не потрібний.
 2. За замовчуванням (`ACTION_MODE=mock`) працює локальний Demo без ключів, а `/api/transcribe` повертає `503 stt_unavailable` без зовнішніх викликів. `ACTION_MODE=live` вмикається явно через `backend/.env` (`MODEL_API_KEY`, `MODEL_NAME`, `STT_MODEL`, опційно `STT_API_KEY`). Ключі ніколи не потрапляють у Git, клієнт, відповіді або логи. Аудіо надсилається лише після явного натискання Dictate/Stop, транскрипт не відправляється без явного Send.
 3. Без ключа LLM перевірити Demo, реальні SQL і валідацію. Окремо перевірити реальний STT, ручний ввід без мікрофона, реальну модель, відмову сервісу та збереження після рестарту.
 4. Пройти M1–M6, G1, B1–B5 і додаткові перевірки з плану. На захисті за 12 хвилин показати стек, CRUD, одну відмову, код перевірок, стан БД й чесні нотатки. Це заплановані кроки.
