@@ -1103,3 +1103,86 @@ def test_spoken_time_ambiguity_stops_before_provider_and_write(tmp_path, mode):
             command = {"text": text, "local_date": "2026-12-31", "list_id": 1}
             assert client.post("/api/commands", json=command).json() == {"kind": "clarify", "candidates": []}, text
         assert client.get("/api/tasks").json() == before
+
+
+@pytest.mark.parametrize("mode", ["mock", "live"])
+@pytest.mark.parametrize(("text", "title", "due_date", "due_time"), [
+    ("запиши, що мені на 23:00 спати", "спати", "2026-12-31", "23:00"),
+    ("додай на 23:00 спати", "спати", "2026-12-31", "23:00"),
+    ("Create task at 11 AM call Mom", "call Mom", "2026-12-31", "11:00"),
+    ("Today at 23:00 sleep", "sleep", "2026-12-31", "23:00"),
+    ("Додай завтра піти в зал о 11:00", "піти в зал", "2027-01-01", "11:00"),
+])
+def test_natural_scheduled_phrases_grounded_in_mock_and_live(tmp_path, mode, text, title, due_date, due_time):
+    calls = []
+
+    def handler(request):
+        calls.append(json.loads(json.loads(request.content)["input"][1]["content"]))
+        proposal = dict(kind="action", action="create_todo", title=title, id=None)
+        return httpx2.Response(200, json=make_responses_payload(proposal))
+
+    app = make_live_client(tmp_path, llm_handler=handler) if mode == "live" else create_app(tmp_path / "demo.db")
+    with TestClient(app) as client:
+        before = client.get("/api/tasks").json()
+        res = client.post("/api/commands", json={"list_id": 1, "text": text, "local_date": "2026-12-31"})
+        assert res.status_code == 200
+        assert res.json() == {
+            "kind": "draft",
+            "list_id": 1,
+            "title": title,
+            "due_date": due_date,
+            "due_time": due_time,
+        }
+        assert client.get("/api/tasks").json() == before
+        assert calls == ([{"command": "Add " + title, "candidates": []}] if mode == "live" else [])
+
+
+def test_natural_scheduled_live_with_title_preferences_and_fail_closed_guards(tmp_path):
+    calls = []
+    next_proposal: dict = {
+        "kind": "action",
+        "action": "create_todo",
+        "title": "спати",
+        "styled_title": "Go to sleep",
+        "id": None,
+    }
+
+    def handler(request):
+        calls.append(json.loads(json.loads(request.content)["input"][1]["content"]))
+        return httpx2.Response(200, json=make_responses_payload(next_proposal))
+
+    provider = OpenAICommandProvider("dummy", "gpt-6-luna", transport=httpx2.MockTransport(handler))
+    cfg = Settings(action_mode="live", instructions="Use English.")
+    with TestClient(create_app(tmp_path / "prefs.db", settings=cfg, propose_fn=provider)) as client:
+        before = client.get("/api/tasks").json()
+        body = {"list_id": 1, "text": "запиши, що мені на 23:00 спати", "local_date": "2026-12-31"}
+        res = client.post("/api/commands", json=body)
+        assert res.status_code == 200
+        assert res.json() == {
+            "kind": "draft",
+            "list_id": 1,
+            "title": "Go to sleep",
+            "due_date": "2026-12-31",
+            "due_time": "23:00",
+        }
+        assert calls == [{"command": "Add спати", "title_preferences": "Use English."}]
+        assert "2026-12-31" not in json.dumps(calls)
+
+        # Hallucinated title or delete_todo from provider fails closed with zero writes.
+        next_proposal = {"kind": "action", "action": "create_todo", "title": "other", "styled_title": "Other", "id": None}
+        assert client.post("/api/commands", json=body).json() == {"kind": "clarify", "candidates": []}
+        next_proposal = {"kind": "action", "action": "delete_todo", "title": None, "styled_title": None, "id": 1}
+        assert client.post("/api/commands", json=body).status_code in (200, 502)
+
+        # Ambiguous / missing local_date / unsupported day stops BEFORE OpenAI.
+        calls_before = len(calls)
+        for bad in (
+            {"list_id": 1, "text": "запиши, що мені на 23:00 спати"},
+            {"list_id": 1, "text": "create task at 11 AM", "local_date": "2026-12-31"},
+            {"list_id": 1, "text": "Додай на одинадцяту спати", "local_date": "2026-12-31"},
+            {"list_id": 1, "text": "Add meeting Monday at 11 AM", "local_date": "2026-12-31"},
+            {"list_id": 1, "text": "Не записуй, що мені на 23:00 спати", "local_date": "2026-12-31"},
+        ):
+            assert client.post("/api/commands", json=bad).json() == {"kind": "clarify", "candidates": []}
+        assert len(calls) == calls_before
+        assert client.get("/api/tasks").json() == before

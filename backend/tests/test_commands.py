@@ -259,3 +259,130 @@ def test_invalid_or_ambiguous_schedule_never_executes(api):
     for day in ("2026-02-31", "9999-12-31", "20260101"):
         assert api.post("/api/commands", json={**body, "local_date": day}).status_code == 422
     assert snapshot(api) == before
+
+
+@pytest.mark.parametrize(("text", "title", "due_date", "due_time"), [
+    # Exact owner failure case and natural UA/EN time-only / today / word-order variants
+    ("запиши, що мені на 23:00 спати", "спати", "2026-12-31", "23:00"),
+    ("Запиши, що мені на 23:00 спати.", "спати", "2026-12-31", "23:00"),
+    ("додай на 23:00 спати", "спати", "2026-12-31", "23:00"),
+    ("запиши, на 23:00 спати", "спати", "2026-12-31", "23:00"),
+    ("Будь ласка, запиши, що мені на 23:00 треба спати", "спати", "2026-12-31", "23:00"),
+    ("Запиши мені на 23:00 спати", "спати", "2026-12-31", "23:00"),
+    ("Додай спати на 23:00", "спати", "2026-12-31", "23:00"),
+    ("Додай, сьогодні на 23:00 спати", "спати", "2026-12-31", "23:00"),
+    ("Додай спати сьогодні на 23:00", "спати", "2026-12-31", "23:00"),
+    ("Сьогодні о 23:00 спати", "спати", "2026-12-31", "23:00"),
+    ("На 23:00 спати", "спати", "2026-12-31", "23:00"),
+    ("Мені на 23:00 спати", "спати", "2026-12-31", "23:00"),
+    ("Додай на одинадцяту ранку піти в зал", "піти в зал", "2026-12-31", "11:00"),
+    ("Додай на 3 дня дзвінок", "дзвінок", "2026-12-31", "15:00"),
+    ("Запиши, що мені сьогодні в 23 00 спати", "спати", "2026-12-31", "23:00"),
+    ("Create task at 11 AM call Mom", "call Mom", "2026-12-31", "11:00"),
+    ("Create task, at 11:00 AM, call Mom", "call Mom", "2026-12-31", "11:00"),
+    ("Create a task to call Mom at 11 AM", "call Mom", "2026-12-31", "11:00"),
+    ("Today at 23:00 sleep", "sleep", "2026-12-31", "23:00"),
+    ("Create task: today at 23:00 sleep", "sleep", "2026-12-31", "23:00"),
+    ("Add buy milk at 7:30 p.m.", "buy milk", "2026-12-31", "19:30"),
+    ("At 11 AM call Mom", "call Mom", "2026-12-31", "11:00"),
+    # Natural word orders with tomorrow (day separated from time or with preposition 'на')
+    ("Завтра мені на 23:00 треба спати", "спати", "2027-01-01", "23:00"),
+    ("Додай завтра піти в зал о 11:00", "піти в зал", "2027-01-01", "11:00"),
+    ("Додай піти в зал на 11:00 завтра", "піти в зал", "2027-01-01", "11:00"),
+    ("Додай на завтра на 23:00 спати", "спати", "2027-01-01", "23:00"),
+    ("Add call Mom at 11 AM tomorrow", "call Mom", "2027-01-01", "11:00"),
+    ("Add call Mom for tomorrow at 11 AM", "call Mom", "2027-01-01", "11:00"),
+    ("Додай зателефонувати мені о 11:00", "зателефонувати мені", "2026-12-31", "11:00"),
+])
+def test_natural_time_only_today_and_word_order_drafts(api, text, title, due_date, due_time):
+    before = snapshot(api)
+    body = {"list_id": 1, "text": text, "local_date": "2026-12-31"}
+    assert api.post("/api/commands", json=body).json() == {
+        "kind": "draft",
+        "list_id": 1,
+        "title": title,
+        "due_date": due_date,
+        "due_time": due_time,
+    }
+    assert snapshot(api) == before
+
+
+@pytest.mark.parametrize("text", [
+    # Missing title
+    "create task at 11 AM",
+    "today at 23:00",
+    "Додай на 23:00",
+    "Запиши, що мені на 23:00",
+    "Додай спати сьогодні",
+    # Ambiguous or invalid time
+    "create task at 11 call Mom",
+    "Додай на одинадцяту спати",
+    "Додай о 7 спати",
+    "Додай на 24:00 спати",
+    "Додай на 23:00:59 спати",
+    "Додай на 23:00-23:30 спати",
+    "Додай чай сьогодні в 12 60",
+    "Додай на 12 дня обід",
+    "Додай в 12 завтра 00 зал",
+    "create task at 11 AM, today at 23:00",
+    "Today at 11:00 AM PM sleep",
+    # Unsupported or conflicting days (never silently pick today)
+    "Додай на 11:00 сьогодні або завтра спати",
+    "Додай зал післязавтра о 11:00",
+    "Додай зал вчора о 11:00",
+    "Add meeting yesterday at 11 AM",
+    "Add meeting Monday at 11 AM",
+    "Додай зустріч у п'ятницю на 18:00",
+    "Додай зустріч 5 травня о 11:00",
+    "Add gym on 2027-01-05 at 11:00",
+    # Conversational non-commands, split titles, negation, compound, bulk, non-create
+    "hello at 11:00",
+    "23:00 спати",
+    "Add milk at 11:00 buy bread",
+    "Не записуй, що мені на 23:00 спати",
+    "Don't add sleep at 23:00",
+    "Видали на 23:00 чай",
+    "Додай на 23:00 спати і видали #1",
+    "Додай на 23:00 спати; додай чай",
+    "На 23:00 видали все",
+])
+def test_ambiguous_unsupported_and_unsafe_time_phrases_clarify_without_write(api, text):
+    command(api, "Add Tea")
+    before = snapshot(api)
+    res = api.post("/api/commands", json={"list_id": 1, "text": text, "local_date": "2026-12-31"})
+    assert res.status_code == 200
+    assert res.json() == {"kind": "clarify", "candidates": []}, text
+    assert snapshot(api) == before
+
+
+def test_time_only_command_without_local_date_never_guesses_server_day(api):
+    before = snapshot(api)
+    for text in ("запиши, що мені на 23:00 спати", "додай на 23:00 спати", "Create task at 11 AM call Mom", "Today at 23:00 sleep"):
+        assert command(api, text) == {"kind": "clarify", "candidates": []}, text
+    assert snapshot(api) == before
+
+
+def test_unscheduled_titles_and_existing_clock_titled_tasks_still_work(api):
+    # Ordinary tasks with quantities, 'am', 'PM', 'дня', 'на 2 особи' are NOT hijacked as schedules.
+    for cmd, expected_title in [
+        ("Add 2 apples", "2 apples"),
+        ("Add I am busy", "I am busy"),
+        ("Add sync with PM", "sync with PM"),
+        ("Додай план дня", "план дня"),
+        ("Додай квитки на 2 особи", "квитки на 2 особи"),
+    ]:
+        res = command(api, cmd)
+        assert res["kind"] == "applied" and res["action"] == "create_todo"
+        created = [t for t in snapshot(api)["todos"] if t["id"] == res["id"]][0]
+        assert created["title"] == expected_title and created["due_date"] is None
+
+    # Manually created task containing a time in its title can still be completed and deleted safely.
+    manual = api.post("/api/actions", json={
+        "list_id": 1,
+        "proposal": {"action": "create_todo", "title": "Meeting at 11:00"},
+    }).json()
+    assert manual["kind"] == "applied"
+    comp = command(api, "Complete Meeting at 11:00")
+    assert comp == {"kind": "applied", "action": "complete_todo", "list_id": 1, "id": manual["id"]}
+    preview = command(api, "Delete Meeting at 11:00")
+    assert preview["kind"] == "preview" and preview["id"] == manual["id"]

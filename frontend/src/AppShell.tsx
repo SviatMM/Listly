@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent, type ReactEventHandler } f
 import {
   applyTaskAction,
   createTask,
+  hasScheduledCreateCue,
   readSettings,
   readTasks,
   resolveDelete,
@@ -924,11 +925,11 @@ export function AppShell() {
       if (choice && (!choices?.action || !currentCandidate(choice))) {
         throw new Error('The list changed. Check the tasks and send the command again.')
       }
-      const tomorrow = /(?:^|[^\p{L}\d_])(завтра|tomorrow)(?:$|[^\p{L}\d_])/iu.exec(command)
+      const scheduled = hasScheduledCreateCue(command)
       const result = choice && choices?.action
         ? await applyTaskAction(listId, choice.version, choices.action, choice.id)
         : files.length ? await sendFileCommand(listId, command.trim(), files)
-        : await sendCommand(listId, command.trim(), undefined, tomorrow ? getLocalIsoDate() : undefined)
+        : await sendCommand(listId, command.trim(), undefined, scheduled ? getLocalIsoDate() : undefined)
       if (result.kind === 'draft') {
         if (hasUnconfirmedDraft) {
           islandError('Review the previous draft in Add task before creating a new task.')
@@ -944,9 +945,9 @@ export function AppShell() {
         hint(result.candidates.length
           ? 'Choose the task you meant.'
           : files.length ? 'Ask for one task, for example “Create a task from this file”.'
-          : tomorrow ? /завтра/i.test(command)
-            ? 'Уточніть одну задачу й час, наприклад «Завтра о 11:00 піти в зал».'
-            : 'Specify one task and time, for example “Tomorrow at 11:00 go to the gym”.'
+          : scheduled ? /[\u0400-\u04ff]/.test(command)
+            ? 'Уточніть одну задачу й точний час, наприклад «Додай на 23:00 спати» або «Завтра о 11:00 піти в зал».'
+            : 'Specify one task and exact time, for example “Create task at 11:00 AM call Mom” or “Today at 23:00 sleep”.'
           : 'Please specify one task and what you want to do with it.')
         return
       }

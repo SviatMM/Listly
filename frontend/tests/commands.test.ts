@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { afterEach, it } from 'node:test'
-import { applyTaskAction, createTask, resolveDelete, sendCommand, fileSelectionError, sendFileCommand } from '../src/api.ts'
+import { applyTaskAction, createTask, hasScheduledCreateCue, resolveDelete, sendCommand, fileSelectionError, sendFileCommand } from '../src/api.ts'
 
 const originalFetch = globalThis.fetch
 afterEach(() => { globalThis.fetch = originalFetch })
@@ -148,11 +148,61 @@ it('checks the exact next calendar day and clock before opening a scheduled draf
     return Response.json(draft)
   }
   assert.deepEqual(await send(), draft)
-  for (const patch of [{ due_date: '2028-02-30' }, { due_date: '2028-03-01' }, { due_time: '24:00' },
+  for (const patch of [{ due_date: '2028-02-28' }, { due_date: '2028-02-30' }, { due_date: '2028-03-01' }, { due_time: '24:00' },
     { due_time: undefined }, { id: 1 }, { kind: 'applied', id: 1, action: 'create_todo' }]) {
     globalThis.fetch = async () => Response.json({ ...draft, ...patch })
     await assert.rejects(send(), TypeError)
   }
+})
+
+it('detects scheduled create cues and enforces exact local day on time-only and today drafts', async () => {
+  for (const text of [
+    'запиши, що мені на 23:00 спати',
+    'додай на 23:00 спати',
+    'Create task at 11 AM call Mom',
+    'Today at 23:00 sleep',
+    'Додай на одинадцяту ранку зал',
+    'Додай чай сьогодні в 12 00',
+    'Завтра о 11:00 піти в зал',
+  ]) {
+    assert.equal(hasScheduledCreateCue(text), true, text)
+  }
+  for (const text of [
+    'Add Milk',
+    'Add 2 apples',
+    'Add I am busy',
+    'Add sync with PM',
+    'Додай план дня',
+    'Додай квитки на 2 особи',
+    'Complete Meeting at 11:00',
+    'Delete Meeting at 11:00',
+    'Будь ласка, видали Tea tomorrow at 11:00',
+  ]) {
+    assert.equal(hasScheduledCreateCue(text), false, text)
+  }
+
+  const todayDraft = { kind: 'draft', list_id: 1, title: 'спати', due_date: '2026-12-31', due_time: '23:00' }
+  const sendToday = () => sendCommand(1, 'запиши, що мені на 23:00 спати', undefined, '2026-12-31')
+  globalThis.fetch = async (_, init) => {
+    assert.equal(JSON.parse(String(init?.body)).local_date, '2026-12-31')
+    return Response.json(todayDraft)
+  }
+  assert.deepEqual(await sendToday(), todayDraft)
+
+  for (const patch of [
+    { due_date: '2027-01-01' },
+    { due_date: '2026-12-30' },
+    { due_time: '24:00' },
+    { due_time: undefined },
+    { kind: 'applied', id: 1, action: 'create_todo' },
+  ]) {
+    globalThis.fetch = async () => Response.json({ ...todayDraft, ...patch })
+    await assert.rejects(sendToday(), TypeError)
+  }
+
+  // Conflicting today + tomorrow in command text never accepts a draft.
+  globalThis.fetch = async () => Response.json(todayDraft)
+  await assert.rejects(sendCommand(1, 'Today or tomorrow at 23:00 sleep', undefined, '2026-12-31'), TypeError)
 })
 
 

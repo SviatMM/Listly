@@ -275,13 +275,62 @@ function isTaskAction(value: unknown): value is TaskAction {
   return value === 'complete_todo' || value === 'delete_todo'
 }
 
-function readDraft(result: Record<string, unknown>, listId: number, localDate?: string): TitleDraft {
+const SPOKEN_HOUR_ALT =
+  "one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|" +
+  "першій|другій|третій|четвертій|п'ятій|шостій|сьомій|восьмій|дев'ятій|десятій|одинадцятій|дванадцятій|" +
+  "першу|другу|третю|четверту|п'яту|шосту|сьому|восьму|дев'яту|десяту|одинадцяту|дванадцяту|" +
+  "одна|дві|три|чотири|п'ять|шість|сім|вісім|дев'ять|десять|одинадцять|дванадцять"
+const UA_ORDINAL_HOUR_ALT =
+  "першій|другій|третій|четвертій|п'ятій|шостій|сьомій|восьмій|дев'ятій|десятій|одинадцятій|дванадцятій|" +
+  "першу|другу|третю|четверту|п'яту|шосту|сьому|восьму|дев'яту|десяту|одинадцяту|дванадцяту"
+const LEADING_NON_CREATE_VERB = new RegExp(
+  '^(?:(?:please|pls|could\\s+you|can\\s+you|would\\s+you|hey|hi|listly|just|kindly|будь\\s+ласка|можеш|можете|привіт|просто)(?:,\\s*|\\s+)){0,3}' +
+  '(?:complete|finish|mark|check|delete|remove|trash|заверши|завершити|виконай|виконати|познач|відміть|закрий|видали|видалити|прибери|прибрати)(?:$|[^\\p{L}\\d_])',
+  'iu',
+)
+const SCHEDULE_CUE_PATTERN = new RegExp(
+  '(?:^|[^\\p{L}\\d_])(today|tomorrow|сьогодні|завтра|післязавтра)(?:$|[^\\p{L}\\d_])' +
+  '|\\d{4}-\\d\\d-\\d\\d|\\d+:\\d+' +
+  '|(?:^|[^\\p{L}\\d_])(?:о|об|в|у|на|at)\\s+\\d{1,2}\\s+\\d{2}(?:$|[^\\p{L}\\d_])' +
+  `|(?:^|[^\\p{L}\\d_])(?:\\d{1,2}(?::\\d{2})?\\s*|(?:${SPOKEN_HOUR_ALT})\\s+)[ap]\\.?m\\.?(?=$|\\s|[.,!?;:])` +
+  `|(?:^|[^\\p{L}\\d_])(?:\\d{1,2}(?::\\d{2})?|${SPOKEN_HOUR_ALT})(?:\\s+годин[іуа]?)?\\s+(?:ранку|вечора|дня|ночі)(?:$|[^\\p{L}\\d_])` +
+  `|(?:^|[^\\p{L}\\d_])(?:\\d{1,2}(?::\\d{2})?|${SPOKEN_HOUR_ALT})(?:\\s+o'clock)?\\s+in\\s+the\\s+(?:morning|evening|afternoon|night)(?:$|[^\\p{L}\\d_])` +
+  `|(?:^|[^\\p{L}\\d_])(?:\\d{1,2}|${SPOKEN_HOUR_ALT})\\s+(?:o'clock|годин[іуа]?)(?:$|[^\\p{L}\\d_])` +
+  `|(?:^|[^\\p{L}\\d_])(?:at|о|об)\\s+(?:\\d{1,2}|${SPOKEN_HOUR_ALT}|noon|midnight|опівдні|опівночі)(?:$|[^\\p{L}\\d_])` +
+  `|(?:^|[^\\p{L}\\d_])(?:в|у|на)\\s+(?:${UA_ORDINAL_HOUR_ALT}|опівдні|опівночі)(?:$|[^\\p{L}\\d_])` +
+  '|(?:^|[^\\p{L}\\d_])(?:noon|midnight|опівдні|опівночі)(?:$|[^\\p{L}\\d_])',
+  'iu',
+)
+
+export function isTodayCommand(text: string): boolean {
+  return /(?:^|[^\p{L}\d_])(сьогодні|today)(?:$|[^\p{L}\d_])/iu.test(text)
+}
+
+export function isTomorrowCommand(text: string): boolean {
+  return /(?:^|[^\p{L}\d_])(завтра|tomorrow)(?:$|[^\p{L}\d_])/iu.test(text)
+}
+
+export function hasScheduledCreateCue(text: string): boolean {
+  const folded = text.normalize('NFC').replace(/[\u2018\u2019\u02bc]/g, "'").trim().replace(/\s+/g, ' ')
+  if (!folded || LEADING_NON_CREATE_VERB.test(folded)) return false
+  return SCHEDULE_CUE_PATTERN.test(folded)
+}
+
+function readDraft(
+  result: Record<string, unknown>,
+  listId: number,
+  localDate?: string,
+  commandText = '',
+): TitleDraft {
   if (result.list_id !== listId || !isNonEmptyString(result.title) || Array.from(result.title).length > 500 ||
     /[\x00-\x1f\x7f\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/.test(result.title)) throw new TypeError('Invalid title suggestion.')
   if (localDate) {
+    const hasTomorrow = isTomorrowCommand(commandText)
+    if (hasTomorrow && isTodayCommand(commandText)) throw new TypeError('Invalid deadline.')
+    const expectedDelta = hasTomorrow ? 86400000 : 0
     if (Object.keys(result).length !== 5 || !isCalendarDate(result.due_date) ||
       typeof result.due_time !== 'string' || !/^([01]\d|2[0-3]):[0-5]\d$/.test(result.due_time) ||
-      Date.parse(result.due_date) - Date.parse(localDate) !== 86400000) throw new TypeError('Invalid deadline.')
+      Date.parse(result.due_date) - Date.parse(localDate) !== expectedDelta) throw new TypeError('Invalid deadline.')
     return { kind: 'draft', list_id: listId, title: result.title, due_date: result.due_date, due_time: result.due_time }
   }
   if (Object.keys(result).length !== 3) throw new TypeError('Invalid title suggestion.')
@@ -339,7 +388,7 @@ export async function sendCommand(
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ list_id: listId, text, local_date: localDate }),
   }, timeoutMs)
-  if (result.kind === 'draft') return readDraft(result, listId, localDate)
+  if (result.kind === 'draft') return readDraft(result, listId, localDate, text)
   if (result.kind === 'clarify' && Array.isArray(result.candidates)) {
     const validAction = result.candidates.length === 0
       ? (result.action === undefined || isTaskAction(result.action))

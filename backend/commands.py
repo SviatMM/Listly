@@ -283,7 +283,7 @@ def _handle_mock_command(
         return clarify
     if any(word.casefold().strip(",") in VERBS for word in target.split()):
         return clarify
-    if intent == "create_todo" and SCHEDULE.search(target):
+    if intent == "create_todo" and _has_schedule_cue(target):
         return clarify
 
     # Hold versions locally. The provider sees neither versions nor the database.
@@ -373,78 +373,254 @@ def _bounded_provider_candidates(
     return selected
 
 
-TOMORROW = re.compile(r"\b(?:завтра|tomorrow)\b", re.I)
-CREATE_PREFIX = re.compile(
-    r"^(?:(?:напиши|додай|створи|запиши)(?: (?:таску|задачу|завдання))?(?:,? що мені)?"
-    r"|(?:add|create)(?: (?:a )?task)?) ", re.I,
+SUPPORTED_DAY = re.compile(r"\b(сьогодні|today|завтра|tomorrow)\b", re.I)
+UNSUPPORTED_DATE = re.compile(
+    r"\b(?:післязавтра|позавчора|вчора|учора|yesterday|day\s+after\s+tomorrow"
+    r"|monday|tuesday|wednesday|thursday|friday|saturday|sunday"
+    r"|понеділок|понеділка|вівторок|вівторка|середа|середу|середи|четвер|четверга"
+    r"|п'ятниця|п'ятницю|п'ятниці|субота|суботу|суботи|неділя|неділю|неділі"
+    r"|січня|лютого|березня|квітня|травня|червня|липня|серпня|вересня|жовтня|листопада|грудня"
+    r"|next\s+(?:week|month|year|day|morning|evening|afternoon|night|weekend)"
+    r"|наступн\w*\s+(?:тижн\w*|місяц\w*|дн\w*|вихідн\w*)"
+    r"|weekend|вихідних|через\s+\w+\s+дн\w*|in\s+\w+\s+days?)\b"
+    r"|\d{4}-\d\d-\d\d",
+    re.I,
 )
+LEADING_NEGATION = frozenset({
+    "не", "ні", "нет", "без", "not", "no", "never", "don't", "dont", "without",
+})
 SPOKEN_HOURS = {
     word: hour
     for names in (
         "one two three four five six seven eight nine ten eleven twelve",
         "першій другій третій четвертій п'ятій шостій сьомій восьмій дев'ятій десятій одинадцятій дванадцятій",
+        "першу другу третю четверту п'яту шосту сьому восьму дев'яту десяту одинадцяту дванадцяту",
         "одна дві три чотири п'ять шість сім вісім дев'ять десять одинадцять дванадцять",
     )
     for hour, word in enumerate(names.split(), 1)
 }
-HOUR_WORDS = "|".join(SPOKEN_HOURS)
-DEADLINE = re.compile(
-    r"\b(?:завтра|tomorrow) (?:о |об |в |у |at )?"
-    rf"(?P<hour>[01]?[0-9]|2[0-3]|{HOUR_WORDS})"
-    r"(?:[: ](?P<minute>[0-5][0-9]))?"
-    r"(?P<period>(?:(?<=\d)| )[ap]\.?m\.?| (?:годині )?(?:ранку|вечора)| (?:o'clock )?in the (?:morning|evening|afternoon))?"
-    r"(?= |$)", re.I,
+UA_ORDINAL_HOURS = "|".join(
+    sorted(
+        (
+            "першій другій третій четвертій п'ятій шостій сьомій восьмій дев'ятій десятій одинадцятій дванадцятій "
+            "першу другу третю четверту п'яту шосту сьому восьму дев'яту десяту одинадцяту дванадцяту"
+        ).split(),
+        key=len,
+        reverse=True,
+    )
 )
-EXTRA_CLOCK = re.compile(
-    rf"\b(?:at |о |об |в |у )?(?:{HOUR_WORDS}) (?:[ap]\.?m|in the |ранку|вечора|дня|ночі)\b"
-    rf"|\b(?:at |о |об |в |у )(?:{HOUR_WORDS}|noon|midnight)\b"
-    r"|\b(?:[ap]\.?m|in the (?:morning|evening|afternoon)|ранку|вечора|опівдні|опівночі)\b",
+HOUR_WORDS = "|".join(sorted(SPOKEN_HOURS, key=len, reverse=True))
+_TIME_PREP = r"\b(?:о|об|в|у|на|at)\s+"
+_TIME_PERIOD = (
+    r"(?:(?<=\d)\s*|\s+)[ap]\.?m\.?"
+    r"|\s+(?:годин[іуа]?\s+)?(?:ранку|вечора|дня|ночі)"
+    r"|\s+(?:o'clock\s+)?in\s+the\s+(?:morning|evening|afternoon|night)"
+)
+TIME_EXPR = re.compile(
+    r"(?:"
+    rf"(?P<prep_s>{_TIME_PREP})(?P<h_s>\d{{1,2}})\s+(?P<m_s>\d{{2}})\b(?P<p_s>{_TIME_PERIOD})?"
+    rf"|(?P<prep_c>{_TIME_PREP})?(?P<h_c>(?<![:\w-])\d{{1,2}}):(?P<m_c>\d{{2}})\b(?P<p_c>{_TIME_PERIOD})?"
+    rf"|(?P<prep_p>{_TIME_PREP})?(?P<h_p>(?<![:\w-])(?:\d{{1,2}}|{HOUR_WORDS}))(?P<p_p>{_TIME_PERIOD})"
+    r")(?=$|\s|,|\x1f)",
     re.I,
 )
+TIME_CUE = re.compile(
+    r"\d+:\d+"
+    r"|\b(?:о|об|в|у|на|at)\s+\d{1,2}\s+\d{2}\b"
+    rf"|\b(?:\d{{1,2}}(?::\d{{2}})?\s*|(?:{HOUR_WORDS})\s+)[ap]\.?m\.?(?=$|\s|[.,!?;:])"
+    rf"|\b(?:\d{{1,2}}(?::\d{{2}})?|{HOUR_WORDS})(?:\s+годин[іуа]?)?\s+(?:ранку|вечора|дня|ночі)\b"
+    rf"|\b(?:\d{{1,2}}(?::\d{{2}})?|{HOUR_WORDS})(?:\s+o'clock)?\s+in\s+the\s+(?:morning|evening|afternoon|night)\b"
+    rf"|\b(?:\d{{1,2}}|{HOUR_WORDS})\s+(?:o'clock|годин[іуа]?)\b"
+    rf"|\b(?:at|о|об)\s+(?:\d{{1,2}}|{HOUR_WORDS}|noon|midnight|опівдні|опівночі)\b"
+    rf"|\b(?:в|у|на)\s+(?:{UA_ORDINAL_HOURS}|опівдні|опівночі)\b"
+    r"|\b(?:noon|midnight|опівдні|опівночі)\b",
+    re.I,
+)
+EXTRA_CLOCK = re.compile(
+    rf"\b(?:at |о |об |в |у |на )?(?:{HOUR_WORDS}) (?:[ap]\.?m|in the |ранку|вечора|дня|ночі)\b"
+    rf"|\b(?:at |о |об |в |у |на )(?:{HOUR_WORDS}|noon|midnight|опівдні|опівночі)\b"
+    r"|\b(?:[ap]\.?m|o'clock|годин[іуа]?|in the (?:morning|evening|afternoon|night)|ранку|вечора|дня|ночі|noon|midnight|опівдні|опівночі)\b",
+    re.I,
+)
+CREATE_PREFIX = re.compile(
+    r"^(?:(?:будь\s+ласка|можеш|можете|привіт|просто|please|pls|could\s+you|can\s+you|would\s+you|hey|hi|listly|just)(?:,\s*|\s+)){0,3}"
+    r"(?:напиши|написати|додай|додати|створи|створити|запиши|записати|add|create)\b"
+    r"(?:,?\s*(?:будь\s+ласка|please|мені|for\s+me)(?=\s|[:,]|$))?"
+    r"(?:\s+(?:(?:нову|мою|цю)\s+)?(?:таску|таск|задачу|завдання|нотатку)(?=\s|[:,]|$)"
+    r"|\s+(?:(?:a|the|new|my)\s+)?(?:task|todo|item|note)(?=\s|[:,]|$))?"
+    r"(?:,?\s*(?:будь\s+ласка|please|мені|for\s+me)(?=\s|[:,]|$))?"
+    r"(?:,?\s*(?:що(?:\s+мені)?|that(?:\s+i\s+(?:need|have)\s+to)?)(?=\s|[:,]|$))?"
+    r"(?:,?\s*(?:будь\s+ласка|please|мені|for\s+me)(?=\s|[:,]|$))?"
+    r"(?:[:,]\s*|\s+)",
+    re.I,
+)
+_EDGE_FILLER_START = re.compile(
+    r"^(?:(?:будь\s+ласка|please|що\s+мені|мені|треба|потрібно|i\s+(?:need|have)\s+to|for\s+me|to)(?=\s|,|$)[,\s]*)+",
+    re.I,
+)
+_EDGE_FILLER_END = re.compile(r"(?:[,\s]*(?:будь\s+ласка|please))+$", re.I)
 
 
-def _deadline_time(match: re.Match) -> str | None:
-    raw, minute, period = match.group("hour", "minute", "period")
+def _has_schedule_cue(text: str) -> bool:
+    folded = unicodedata.normalize("NFC", text).translate(APOSTROPHES)
+    return bool(SCHEDULE.search(folded) or TIME_CUE.search(folded))
+
+
+def _has_leading_negation(text: str) -> bool:
+    for token in _word_tokens(text):
+        if token in POLITE_WORDS:
+            continue
+        return token in LEADING_NEGATION
+    return False
+
+
+def _strip_create_intro(text: str) -> tuple[str, bool]:
+    match = CREATE_PREFIX.match(text)
+    if not match:
+        return text, False
+    return text[match.end() :], True
+
+
+def _clean_fragment(raw: str) -> str:
+    text = raw.strip(" ,")
+    text = _EDGE_FILLER_START.sub("", text).strip(" ,")
+    text = _EDGE_FILLER_END.sub("", text).strip(" ,")
+    return text
+
+
+def _parse_time_expr(match: re.Match) -> str | None:
+    if match.group("h_s") is not None:
+        raw, minute_s, period = match.group("h_s", "m_s", "p_s")
+    elif match.group("h_c") is not None:
+        raw, minute_s, period = match.group("h_c", "m_c", "p_c")
+    else:
+        raw, minute_s, period = match.group("h_p"), None, match.group("p_p")
+
     if raw.isdigit():
         hour = int(raw)
     else:
-        if minute:
+        if minute_s is not None:
             return None
         hour = SPOKEN_HOURS.get(raw.casefold(), 0)
+
+    minute = int(minute_s) if minute_s is not None else 0
+    if not 0 <= minute <= 59:
+        return None
+
     if period:
-        period = normalize(period).replace(".", "")
-        if not 1 <= hour <= 12 or (hour == 12 and period not in ("am", "pm")):
+        norm = normalize(period).replace(".", "")
+        if not 1 <= hour <= 12:
             return None
-        pm = period.endswith(("pm", "вечора", "evening", "afternoon"))
-        hour = hour % 12 + (12 if pm else 0)
-    elif not minute:
-        return None  # "at eleven" without a day period is ambiguous.
-    return f"{hour:02d}:{minute or '00'}"
+        if hour == 12 and norm not in ("am", "pm"):
+            return None
+        if norm.endswith("дня"):
+            if not 1 <= hour <= 5:
+                return None
+            hour += 12
+        elif norm.endswith(("ночі", "night")):
+            if not 1 <= hour <= 4:
+                return None
+        else:
+            pm = norm.endswith(("pm", "вечора", "evening", "afternoon"))
+            hour = hour % 12 + (12 if pm else 0)
+    else:
+        if minute_s is None or not 0 <= hour <= 23:
+            return None
+    return f"{hour:02d}:{minute:02d}"
 
 
-def _tomorrow_task(body: CommandRequest) -> CreateTodo | None:
-    """One local calendar day, one explicit time, one title. Never infer a write."""
-    if not body.local_date or len(body.text.splitlines()) != 1:
+def _scheduled_task(body: CommandRequest) -> CreateTodo | None:
+    """One local calendar day (today or tomorrow), one explicit time, one title. Never infer a write."""
+    if not body.local_date or len(body.text.splitlines()) != 1 or ";" in body.text:
         return None
     text = unicodedata.normalize("NFC", " ".join(body.text.split())).rstrip(".")
-    rest = CREATE_PREFIX.sub("", text)
-    match = DEADLINE.search(rest.translate(APOSTROPHES))
-    if not match or (match.start() and (text == rest or match.end() != len(rest))):
+    if (
+        not text
+        or ANY_EXPLICIT_ID.search(text)
+        or BULK_COMMAND.search(text)
+        or _has_compound_action(text)
+        or _has_leading_negation(text)
+    ):
         return None
-    due_time = _deadline_time(match)
+    leading, _ = _leading_intent(text)
+    if leading in ("complete_todo", "delete_todo"):
+        return None
+
+    rest, had_verb = _strip_create_intro(text)
+    folded = rest.translate(APOSTROPHES)
+    if not folded or UNSUPPORTED_DATE.search(folded):
+        return None
+
+    day_matches = list(SUPPORTED_DAY.finditer(folded))
+    if len(day_matches) > 1:
+        return None
+
+    day_offset = 0
+    day_span: tuple[int, int] | None = None
+    if len(day_matches) == 1:
+        day_match = day_matches[0]
+        day_word = day_match.group(1).casefold()
+        day_offset = 1 if day_word in ("завтра", "tomorrow") else 0
+        d0, d1 = day_match.span()
+        before_day = folded[:d0]
+        prep_day = re.search(r"(?:^|[\s,])(?:на|for)\s+$", before_day, re.I)
+        if prep_day:
+            d0 = prep_day.start() + (1 if before_day[prep_day.start()] in " ," else 0)
+        day_span = (d0, d1)
+
+    search_text = (
+        folded[: day_span[0]] + "\x1f" * (day_span[1] - day_span[0]) + folded[day_span[1] :]
+        if day_span
+        else folded
+    )
+    time_matches = list(TIME_EXPR.finditer(search_text))
+    if len(time_matches) != 1:
+        return None
+
+    time_match = time_matches[0]
+    due_time = _parse_time_expr(time_match)
     if not due_time:
         return None
-    title = (rest[:match.start()] or rest[match.end():]).strip()
-    title = re.sub(r"^(?:треба|потрібно|i need to) ", "", title, flags=re.I)
-    if (not title or not any(c.isalpha() for c in title)
-            or re.search(r"[0-9#№;:!?|]|\b(?:or|або|and|then|і|та|потім|напиши)\b", title, re.I)
-            or EXTRA_CLOCK.search(normalize(title)) or SCHEDULE.search(title)
-            or BULK_COMMAND.search(title) or EXCLUSION_PATTERN.search(title)
-            or any(word in NATURAL_VERBS for word in _word_tokens(title))):
+
+    has_prep = any(time_match.group(name) is not None for name in ("prep_s", "prep_c", "prep_p"))
+    spans = sorted([s for s in (day_span, time_match.span()) if s is not None])
+    if not had_verb:
+        if _clean_fragment(rest[: spans[0][0]]):
+            return None
+        if day_span is None and not has_prep:
+            return None
+
+    gaps: list[str] = []
+    cursor = 0
+    for start, end in spans:
+        cleaned = _clean_fragment(rest[cursor:start])
+        if cleaned:
+            gaps.append(cleaned)
+        cursor = end
+    tail = _clean_fragment(rest[cursor:])
+    if tail:
+        gaps.append(tail)
+    if len(gaps) != 1:
         return None
+
+    title = gaps[0]
+    if (
+        not title
+        or not any(c.isalpha() for c in title)
+        or re.search(r"[0-9#№;:!?|]|\b(?:or|або|and|then|і|та|потім|напиши|написати)\b", title, re.I)
+        or EXTRA_CLOCK.search(normalize(title))
+        or _has_schedule_cue(title)
+        or UNSUPPORTED_DATE.search(normalize(title))
+        or BULK_COMMAND.search(title)
+        or EXCLUSION_PATTERN.search(title)
+        or any(word in NATURAL_VERBS for word in _word_tokens(title))
+    ):
+        return None
+
     return CreateTodo(
-        action="create_todo", title=title,
-        due_date=(date.fromisoformat(body.local_date) + timedelta(days=1)).isoformat(),
+        action="create_todo",
+        title=title,
+        due_date=(date.fromisoformat(body.local_date) + timedelta(days=day_offset)).isoformat(),
         due_time=due_time,
     )
 
@@ -514,7 +690,7 @@ def _handle_live_command(
     style_title = leading == "create_todo" and bool(instructions)
     try:
         if style_title:
-            if explicit_id is not None or SCHEDULE.search(cleaned_text):
+            if explicit_id is not None or _has_schedule_cue(cleaned_text):
                 return clarify
             raw = provider.propose(cleaned_text, [], instructions=instructions)
         else:
@@ -547,7 +723,7 @@ def _handle_live_command(
         return clarify
 
     if isinstance(proposal, CreateProposal):
-        if explicit_id is not None or SCHEDULE.search(cleaned_text):
+        if explicit_id is not None or _has_schedule_cue(cleaned_text):
             return clarify
         title_tokens = _word_tokens(proposal.title)
         if not title_tokens or not _contains_subsequence(payload_tokens, title_tokens):
@@ -642,16 +818,21 @@ def handle_command(
     rows = store.command_candidates(actions.path, body.list_id)
     if rows is None:
         raise ActionError(404, "not_found", "The selected list does not exist.")
-    if TOMORROW.search(body.text):
-        scheduled = _tomorrow_task(body)
-        if not scheduled:
-            return {"kind": "clarify", "candidates": []}
-        if mode == "live":
-            # Only the verified title crosses the provider boundary, never local dates or task IDs.
-            create = body.model_copy(update={"text": "Add " + scheduled.title})
-            return _handle_live_command(create, actions, rows, provider, instructions, scheduled)
-        return {"kind": "draft", "list_id": body.list_id, "title": scheduled.title,
-                "due_date": scheduled.due_date, "due_time": scheduled.due_time}
+    if _has_schedule_cue(body.text):
+        leading, _ = _leading_intent(body.text)
+        if leading in ("complete_todo", "delete_todo"):
+            if not any(_has_schedule_cue(row["title"]) for row in rows):
+                return {"kind": "clarify", "candidates": []}
+        else:
+            scheduled = _scheduled_task(body)
+            if not scheduled:
+                return {"kind": "clarify", "candidates": []}
+            if mode == "live":
+                # Only the verified title crosses the provider boundary, never local dates or task IDs.
+                create = body.model_copy(update={"text": "Add " + scheduled.title})
+                return _handle_live_command(create, actions, rows, provider, instructions, scheduled)
+            return {"kind": "draft", "list_id": body.list_id, "title": scheduled.title,
+                    "due_date": scheduled.due_date, "due_time": scheduled.due_time}
     if mode == "live":
         return _handle_live_command(body, actions, rows, provider, instructions)
     return _handle_mock_command(body, actions, rows, provider)
