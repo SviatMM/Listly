@@ -25,6 +25,7 @@ def test_settings_lifecycle_persistence_0600_no_key_echo_and_runtime_reload(tmp_
         assert r_init.headers.get("cache-control") == "no-store"
         assert r_init.json() == {
             "action_mode": "mock",
+            "ai_permissions": "limited",
             "has_model_api_key": False,
             "has_stt_api_key": False,
             "model_name": None,
@@ -53,6 +54,7 @@ def test_settings_lifecycle_persistence_0600_no_key_echo_and_runtime_reload(tmp_
         assert r_put.headers.get("cache-control") == "no-store"
         assert r_put.json() == {
             "action_mode": "live",
+            "ai_permissions": "limited",
             "has_model_api_key": True,
             "has_stt_api_key": True,
             "model_name": "configured-llm-v5",
@@ -189,6 +191,8 @@ def test_settings_validation_csrf_origin_guard_and_config_hardening(tmp_path):
             {"model_name": "bad model\nLINE=1"},
             {"stt_model": "bad;model"},
             {"action_mode": "prod"},
+            {"ai_permissions": "admin"},
+            {"ai_permissions": None},
             {"speech_language": "fr"},
             {"extra_field": True},
         ):
@@ -209,6 +213,7 @@ def test_settings_validation_csrf_origin_guard_and_config_hardening(tmp_path):
         {"OPENAI_BASE_URL": "https://api.openai.com/v1?x=1"},
         {"OPENAI_BASE_URL": "https://api.openai.com/v1#frag"},
         {"SPEECH_LANGUAGE": "de"},
+        {"AI_PERMISSIONS": "root"},
     ):
         with pytest.raises(ValueError):
             Settings.from_env(environ=bad_env)

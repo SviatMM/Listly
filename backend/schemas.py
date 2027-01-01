@@ -107,12 +107,21 @@ class TaskSelection(BaseModel):
     id: int = Field(gt=0, le=2**63 - 1)
 
 
+class RecoverySelection(BaseModel):
+    """Manual-only UI actions (reopen completed task, restore from Trash); never exposed to LLM proposals."""
+
+    model_config = ConfigDict(strict=True, extra="forbid")
+
+    action: Literal["reopen_todo", "restore_todo"]
+    id: int = Field(gt=0, le=2**63 - 1)
+
+
 class SelectionRequest(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid")
 
     list_id: int = Field(gt=0, le=2**63 - 1)
     version: int = Field(gt=0, le=2**63 - 1)
-    proposal: TaskSelection
+    proposal: TaskSelection | RecoverySelection
 
 
 class ConfirmationRequest(BaseModel):
@@ -186,6 +195,7 @@ class SettingsUpdateRequest(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid")
 
     action_mode: Literal["mock", "live"] | None = None
+    ai_permissions: Literal["limited", "standard", "full"] = "limited"
     api_key: str | None = Field(None, max_length=MAX_API_KEY_LENGTH)
     clear_api_key: bool = False
     model_name: str | None = Field(None, max_length=MAX_MODEL_NAME_LENGTH)

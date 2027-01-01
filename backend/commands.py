@@ -9,7 +9,7 @@ from pydantic import TypeAdapter, ValidationError
 
 from . import store
 from .actions import ActionError, Actions
-from .config import ActionMode
+from .config import ActionMode, PermissionMode
 from .demo_schedule import APOSTROPHES, UNSUPPORTED_DATE, has_schedule_cue, normalize_text as normalize, parse_demo_schedule
 from .providers import CommandProvider
 from .schemas import (
@@ -64,6 +64,18 @@ BULK_COMMAND = re.compile(
     r"|(?:видали|видалити|прибери|стерти|витри|заверши|завершити|виконай|виконати|відміть|познач|закрий)\s+(?:їх\s+)?(?:всі|усі|все|усе|всіх|усіх|весь\s+список|увесь\s+список|список)"
     r"|(?:очисти|очисть|очистити|почисти|почисть)(?:\s+(?:все|усе|всі|усі|список|inbox|задачі|завдання))?"
     r"|(?:all\s+(?:tasks|todos|items)|всі\s+(?:задачі|завдання)|усі\s+(?:задачі|завдання))"
+    r")(?!\w)",
+    re.I,
+)
+PERMISSION_CHANGE_COMMAND = re.compile(
+    r"(?<!\w)("
+    r"(?:set|switch|change|update|enable|grant|turn\s+on|raise|escalate|bypass|disable)\s+"
+    r"(?:to\s+)?(?:(?:the|my|app|ai|listly)\s+)?(?:permissions?|permission\s+mode|full\s+access|full\s+mode|full\s+permissions?|standard\s+mode|standard\s+permissions?|limited\s+mode|limited\s+permissions?|confirmations?)"
+    r"|(?:set|switch|change|update)\s+(?:the\s+|my\s+)?(?:app|ai|listly)\s+settings"
+    r"|ai_permissions\s*=\s*\w*"
+    r"|(?:зміни|змінити|перемкни|перемкнути|увімкни|увімкнути|включи|включити|вистави|постав|надай|дай|вимкни|вимкнути)\s+"
+    r"(?:(?:на|в|у)\s+)?(?:(?:режим|рівень)\s+)?(?:дозвол\w*|прав\w*\s+доступу|повн\w*\s+(?:доступ\w*|дозвол\w*|режим\w*)|стандартн\w*\s+(?:дозвол\w*|режим\w*)|обмежен\w*\s+(?:дозвол\w*|режим\w*)|підтвердженн\w*)"
+    r"|(?:зміни|змінити|перемкни|перемкнути)\s+налаштуван\w*\s+(?:додатк\w*|дозвол\w*|ai|ші|listly)"
     r")(?!\w)",
     re.I,
 )
@@ -301,11 +313,14 @@ def _handle_mock_command(
     actions: Actions,
     rows: list[dict],
     provider: CommandProvider | ProposeFn | None,
+    permissions: PermissionMode,
 ) -> dict:
     verb, _, target = " ".join(body.text.split()).partition(" ")
     intent = VERBS.get(verb.casefold())
     clarify = {"kind": "clarify", "candidates": []}
     if not intent or not target or len(body.text.splitlines()) > 1 or ";" in body.text:
+        return clarify
+    if PERMISSION_CHANGE_COMMAND.search(body.text):
         return clarify
     if any(word.casefold().strip(",") in VERBS for word in target.split()):
         return clarify
@@ -335,6 +350,8 @@ def _handle_mock_command(
     if isinstance(proposal, CreateProposal):
         if normalize(proposal.title) != normalize(target):
             return clarify
+        if permissions == "limited":
+            return {"kind": "draft", "list_id": body.list_id, "title": target}
         return actions.execute(CreateRequest(
             list_id=body.list_id, proposal=CreateTodo(action="create_todo", title=target)
         ))
@@ -363,9 +380,11 @@ def _handle_mock_command(
     if len(exact) != 1 or exact[0]["id"] != proposal.id:
         return {"kind": "clarify", "action": intent, "candidates": _format_candidates(matches)}
 
-    return actions.execute(SelectionRequest(
-        list_id=body.list_id, version=selected["version"], proposal=proposal
-    ))
+    return actions.execute(
+        SelectionRequest(list_id=body.list_id, version=selected["version"], proposal=proposal),
+        require_confirmation=(permissions == "limited"),
+        allow_direct_delete=(permissions == "full"),
+    )
 
 
 def _bounded_provider_candidates(
@@ -523,6 +542,7 @@ def _demo_scheduled_draft(body: CommandRequest) -> CreateTodo | None:
         not raw_text
         or ANY_EXPLICIT_ID.search(raw_text)
         or BULK_COMMAND.search(raw_text)
+        or PERMISSION_CHANGE_COMMAND.search(raw_text)
         or has_compound_action(raw_text)
         or is_negated_command(raw_text)
         or is_status_question(raw_text)
@@ -549,6 +569,7 @@ def _handle_live_command(
     rows: list[dict],
     provider: CommandProvider | ProposeFn | None,
     instructions: str,
+    permissions: PermissionMode,
 ) -> dict:
     clarify = {"kind": "clarify", "candidates": []}
     if len(body.text.splitlines()) > 1 or ";" in body.text:
@@ -557,6 +578,7 @@ def _handle_live_command(
     cleaned_text = " ".join(body.text.split())
     if (
         BULK_COMMAND.search(cleaned_text)
+        or PERMISSION_CHANGE_COMMAND.search(cleaned_text)
         or has_compound_action(cleaned_text)
         or is_negated_command(cleaned_text)
         or is_status_question(cleaned_text)
@@ -595,6 +617,7 @@ def _handle_live_command(
                 or "://" in prev
                 or ANY_EXPLICIT_ID.search(prev)
                 or BULK_COMMAND.search(prev)
+                or PERMISSION_CHANGE_COMMAND.search(prev)
                 or has_compound_action(prev)
                 or is_negated_command(prev)
                 or is_status_question(prev)
@@ -616,7 +639,18 @@ def _handle_live_command(
             if hasattr(provider, "propose_draft")
             else _invoke_provider(provider, cleaned_text, [])
         )
-        return validate_task_draft(raw, body.list_id, body.local_date, combined_source)
+        draft = validate_task_draft(raw, body.list_id, body.local_date, combined_source)
+        if draft["kind"] == "draft" and permissions in ("standard", "full"):
+            return actions.execute(CreateRequest(
+                list_id=body.list_id,
+                proposal=CreateTodo(
+                    action="create_todo",
+                    title=draft["title"],
+                    due_date=draft.get("due_date"),
+                    due_time=draft.get("due_time"),
+                ),
+            ))
+        return draft
 
     # Channel 2: Existing-task completion & deletion retain strict deterministic target/wrapper/preview guards.
     payload_tokens = text_tokens[verb_idx + 1 :]
@@ -684,9 +718,11 @@ def _handle_live_command(
         if proposal.id != explicit_id:
             by_id = [r for r in rows if r["id"] == explicit_id]
             return {"kind": "clarify", "action": proposal.action, "candidates": _format_candidates(by_id)}
-        return actions.execute(SelectionRequest(
-            list_id=body.list_id, version=selected["version"], proposal=proposal
-        ))
+        return actions.execute(
+            SelectionRequest(list_id=body.list_id, version=selected["version"], proposal=proposal),
+            require_confirmation=(permissions == "limited"),
+            allow_direct_delete=(permissions == "full"),
+        )
 
     # Keep only non-subsumed title matches: 'Tea' inside 'Green Tea' yields to 'Green Tea',
     # while disjoint targets ('Milk' and 'Green Tea', or 'Green Tea and Tea') require clarify.
@@ -733,9 +769,11 @@ def _handle_live_command(
     ):
         return clarify
 
-    return actions.execute(SelectionRequest(
-        list_id=body.list_id, version=selected["version"], proposal=proposal
-    ))
+    return actions.execute(
+        SelectionRequest(list_id=body.list_id, version=selected["version"], proposal=proposal),
+        require_confirmation=(permissions == "limited"),
+        allow_direct_delete=(permissions == "full"),
+    )
 
 
 def handle_command(
@@ -744,12 +782,13 @@ def handle_command(
     provider: CommandProvider | ProposeFn | None = None,
     mode: ActionMode = "mock",
     instructions: str = "",
+    permissions: PermissionMode = "limited",
 ) -> dict:
     rows = store.command_candidates(actions.path, body.list_id)
     if rows is None:
         raise ActionError(404, "not_found", "The selected list does not exist.")
     if mode == "live":
-        return _handle_live_command(body, actions, rows, provider, instructions)
+        return _handle_live_command(body, actions, rows, provider, instructions, permissions)
     if has_schedule_cue(body.text):
         leading, _ = leading_intent(body.text)
         if leading in ("complete_todo", "delete_todo"):
@@ -759,6 +798,8 @@ def handle_command(
             scheduled = _demo_scheduled_draft(body)
             if not scheduled:
                 return {"kind": "clarify", "candidates": []}
+            if permissions in ("standard", "full"):
+                return actions.execute(CreateRequest(list_id=body.list_id, proposal=scheduled))
             return {
                 "kind": "draft",
                 "list_id": body.list_id,
@@ -766,4 +807,4 @@ def handle_command(
                 "due_date": scheduled.due_date,
                 "due_time": scheduled.due_time,
             }
-    return _handle_mock_command(body, actions, rows, provider)
+    return _handle_mock_command(body, actions, rows, provider, permissions)

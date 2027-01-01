@@ -22,14 +22,47 @@ it('sends only the scoped text and preserves the candidate version', async () =>
   assert.deepEqual(await sendCommand(2, 'complete report'), clarify)
 })
 
-it('accepts preview but never an immediate deletion from the command endpoint', async () => {
-  const preview = { kind: 'preview', list_id: 2, id: 8, title: 'Report', token: 'preview-token' }
-  globalThis.fetch = async () => Response.json(preview)
-  assert.deepEqual(await sendCommand(2, 'delete report'), preview)
-  for (const result of [
-    { ...preview, token: '' }, { ...preview, token: '   ' }, { ...preview, title: '   ' },
-    { ...preview, list_id: 1 }, { ...preview, action: 'complete_todo' },
+it('enforces client-side permission gates on command responses, previews, and recovery actions', async () => {
+  const deletePreview = { kind: 'preview', action: 'delete_todo', list_id: 2, id: 8, title: 'Report', token: 'preview-token' }
+  const completePreview = { kind: 'preview', action: 'complete_todo', list_id: 2, id: 8, title: 'Report', token: 'complete-token' }
+  globalThis.fetch = async () => Response.json(deletePreview)
+  assert.deepEqual(await sendCommand(2, 'delete report'), deletePreview)
+  globalThis.fetch = async () => Response.json(completePreview)
+  assert.deepEqual(await sendCommand(2, 'complete report'), completePreview)
+
+  // Default (limited) rejects ANY direct applied mutation from /api/commands
+  for (const applied of [
+    { kind: 'applied', action: 'create_todo', id: 8, list_id: 2 },
+    { kind: 'applied', action: 'complete_todo', id: 8, list_id: 2 },
     { kind: 'applied', action: 'delete_todo', id: 8, list_id: 2 },
+  ]) {
+    globalThis.fetch = async () => Response.json(applied)
+    await assert.rejects(sendCommand(2, 'command'), TypeError)
+    await assert.rejects(sendCommand(2, 'command', undefined, undefined, undefined, 'limited'), TypeError)
+  }
+
+  // Standard accepts create_todo and complete_todo, but rejects immediate delete_todo
+  for (const action of ['create_todo', 'complete_todo'] as const) {
+    const ok = { kind: 'applied', action, id: 8, list_id: 2 }
+    globalThis.fetch = async () => Response.json(ok)
+    assert.deepEqual(await sendCommand(2, 'command', undefined, undefined, undefined, 'standard'), ok)
+  }
+  globalThis.fetch = async () => Response.json({ kind: 'applied', action: 'delete_todo', id: 8, list_id: 2 })
+  await assert.rejects(sendCommand(2, 'delete report', undefined, undefined, undefined, 'standard'), TypeError)
+
+  // Full accepts direct delete_todo too, but NEVER accepts non-command actions
+  const fullDelete = { kind: 'applied', action: 'delete_todo', id: 8, list_id: 2 }
+  globalThis.fetch = async () => Response.json(fullDelete)
+  assert.deepEqual(await sendCommand(2, 'delete report', undefined, undefined, undefined, 'full'), fullDelete)
+  for (const badAction of ['reopen_todo', 'restore_todo', 'hard_delete', 'set_permissions']) {
+    globalThis.fetch = async () => Response.json({ kind: 'applied', action: badAction, id: 8, list_id: 2 })
+    await assert.rejects(sendCommand(2, 'command', undefined, undefined, undefined, 'full'), TypeError)
+  }
+
+  for (const result of [
+    { ...deletePreview, token: '' }, { ...deletePreview, token: '   ' }, { ...deletePreview, title: '   ' },
+    { ...deletePreview, list_id: 1 }, { ...deletePreview, action: 'restore_todo' },
+    { ...deletePreview, action: 'create_todo' },
     { kind: 'applied', action: 'create_todo', id: true, list_id: 2 },
     { ...clarify, candidates: [{ ...candidate, version: '1' }] },
     { ...clarify, candidates: [candidate, { ...candidate, version: 3 }] },
@@ -39,8 +72,28 @@ it('accepts preview but never an immediate deletion from the command endpoint', 
     { kind: 'unchanged', id: 8, list_id: 99 },
   ]) {
     globalThis.fetch = async () => Response.json(result)
-    await assert.rejects(sendCommand(2, 'delete report'), TypeError)
+    await assert.rejects(sendCommand(2, 'delete report', undefined, undefined, undefined, 'full'), TypeError)
   }
+
+  // Recovery actions (reopen_todo & restore_todo) via /api/actions validate exact action/id/list_id
+  for (const action of ['reopen_todo', 'restore_todo'] as const) {
+    const applied = { kind: 'applied', action, list_id: 2, id: 8 }
+    globalThis.fetch = async () => Response.json(applied)
+    assert.deepEqual(await applyTaskAction(2, 3, action, 8), applied)
+    const unchanged = { kind: 'unchanged', id: 8 }
+    globalThis.fetch = async () => Response.json(unchanged)
+    assert.deepEqual(await applyTaskAction(2, 3, action, 8), unchanged)
+    globalThis.fetch = async () => Response.json({ kind: 'applied', action: 'delete_todo', list_id: 2, id: 8 })
+    await assert.rejects(applyTaskAction(2, 3, action, 8), TypeError)
+  }
+
+  // Confirmation resolution enforces expectedAction parity (cannot swap complete <-> delete)
+  globalThis.fetch = async () => Response.json({ kind: 'applied', action: 'complete_todo', list_id: 2, id: 8 })
+  assert.deepEqual(
+    await resolveDelete('tok', true, undefined, 'complete_todo'),
+    { kind: 'applied', action: 'complete_todo', list_id: 2, id: 8 },
+  )
+  await assert.rejects(resolveDelete('tok', true, undefined, 'delete_todo'), TypeError)
 })
 
 it('passes on a server conflict without automatically retrying the command', async () => {
@@ -178,7 +231,7 @@ it('validates undated, date-only, and date+time drafts and rejects past or malfo
   // Non-create actions (complete/delete preview) still work when local_date is sent with every command.
   globalThis.fetch = async () => Response.json({ kind: 'applied', action: 'complete_todo', list_id: 1, id: 7 })
   assert.deepEqual(
-    await sendCommand(1, 'Complete Meeting at 11:00', undefined, '2028-02-28'),
+    await sendCommand(1, 'Complete Meeting at 11:00', undefined, '2028-02-28', undefined, 'standard'),
     { kind: 'applied', action: 'complete_todo', list_id: 1, id: 7 },
   )
 })

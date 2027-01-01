@@ -18,6 +18,7 @@ export type Todo = Fields & {
   version: number
 }
 export type ActionMode = 'mock' | 'live'
+export type PermissionMode = 'limited' | 'standard' | 'full'
 export type SpeechLanguage = 'auto' | 'uk' | 'en'
 export type Snapshot = {
   mode: ActionMode
@@ -26,6 +27,7 @@ export type Snapshot = {
 }
 export type ServerSettings = {
   action_mode: ActionMode
+  ai_permissions: PermissionMode
   has_model_api_key: boolean
   has_stt_api_key: boolean
   model_name: string | null
@@ -39,6 +41,7 @@ export type ServerSettings = {
 }
 export type SettingsUpdate = {
   action_mode?: ActionMode
+  ai_permissions?: PermissionMode
   api_key?: string
   clear_api_key?: boolean
   model_name?: string | null
@@ -171,10 +174,18 @@ export async function readTasks(timeoutMs = DEFAULT_TIMEOUT_MS): Promise<Snapsho
 
 type AppliedCreate = { kind: 'applied'; action: 'create_todo'; id: number; list_id: number }
 
-export type TaskAction = 'complete_todo' | 'delete_todo'
+export type CommandAction = 'complete_todo' | 'delete_todo'
+export type TaskAction = CommandAction | 'reopen_todo' | 'restore_todo'
 export type AppliedTask = { kind: 'applied'; action: TaskAction; id: number; list_id: number }
 export type UnchangedTask = { kind: 'unchanged'; id: number }
-export type DeletePreview = { kind: 'preview'; token: string; list_id: number; id: number; title: string }
+export type DeletePreview = {
+  kind: 'preview'
+  action?: CommandAction
+  token: string
+  list_id: number
+  id: number
+  title: string
+}
 export type Cancelled = { kind: 'cancelled' }
 
 async function responseBody(
@@ -237,12 +248,12 @@ export async function applyTaskAction(
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ list_id: listId, version, proposal: { action, id } }),
   }, timeoutMs)
-  if (action === 'complete_todo') {
+  if (action === 'complete_todo' || action === 'reopen_todo' || action === 'restore_todo') {
     if (result.kind === 'applied' && result.action === action && result.list_id === listId && result.id === id) {
       return result as AppliedTask
     }
     if (result.kind === 'unchanged' && result.id === id &&
-        (result.action === undefined || result.action === 'complete_todo') &&
+        (result.action === undefined || result.action === action) &&
         (result.list_id === undefined || result.list_id === listId)) {
       return result as UnchangedTask
     }
@@ -258,6 +269,7 @@ export async function resolveDelete(
   token: string,
   accept: boolean,
   timeoutMs = DEFAULT_TIMEOUT_MS,
+  expectedAction?: CommandAction,
 ): Promise<AppliedTask | Cancelled> {
   const result = await requestJson('/api/confirmations', {
     method: 'POST',
@@ -265,7 +277,10 @@ export async function resolveDelete(
     body: JSON.stringify({ token, accept }),
   }, timeoutMs)
   if (!accept && result.kind === 'cancelled') return result as Cancelled
-  if (accept && result.kind === 'applied' && result.action === 'delete_todo' &&
+  const validAction = expectedAction
+    ? result.action === expectedAction
+    : result.action === 'delete_todo' || result.action === 'complete_todo'
+  if (accept && result.kind === 'applied' && validAction &&
       isPositiveInt(result.id) && isPositiveInt(result.list_id)) {
     return result as AppliedTask
   }
@@ -274,11 +289,11 @@ export async function resolveDelete(
 
 export type Candidate = Pick<Todo, 'id' | 'title' | 'version'>
 export type ClarifyContext = { previous_command: string; question: string }
-export type Clarification = { kind: 'clarify'; action?: TaskAction; candidates: Candidate[]; question?: string }
+export type Clarification = { kind: 'clarify'; action?: CommandAction; candidates: Candidate[]; question?: string }
 type TitleDraft = { kind: 'draft'; title: string; list_id: number; due_date?: string; due_time?: string }
 type CommandResult = TitleDraft | AppliedCreate | AppliedTask | UnchangedTask | DeletePreview | Clarification
 
-function isTaskAction(value: unknown): value is TaskAction {
+function isCommandAction(value: unknown): value is CommandAction {
   return value === 'complete_todo' || value === 'delete_todo'
 }
 
@@ -384,6 +399,7 @@ export async function sendCommand(
   timeoutMs = DEFAULT_TIMEOUT_MS,
   localDate?: string,
   clarifyContext?: ClarifyContext,
+  permissions: PermissionMode = 'limited',
 ): Promise<CommandResult> {
   const result = await requestJson('/api/commands', {
     method: 'POST',
@@ -398,8 +414,8 @@ export async function sendCommand(
   if (result.kind === 'draft') return readDraft(result, listId, localDate)
   if (result.kind === 'clarify' && Array.isArray(result.candidates)) {
     const validAction = result.candidates.length === 0
-      ? (result.action === undefined || isTaskAction(result.action))
-      : isTaskAction(result.action)
+      ? (result.action === undefined || isCommandAction(result.action))
+      : isCommandAction(result.action)
     const seenIds = new Set<number>()
     const validCandidates = result.candidates.every(row => {
       if (!isRecord(row) || !isPositiveInt(row.id) || !isPositiveInt(row.version) ||
@@ -412,7 +428,7 @@ export async function sendCommand(
     if (validAction && validCandidates) {
       const question = readClarifyQuestion(result.question)
       const out: Clarification = { kind: 'clarify', candidates: result.candidates as Candidate[] }
-      if (result.action !== undefined) out.action = result.action as TaskAction
+      if (result.action !== undefined) out.action = result.action as CommandAction
       if (question !== undefined) out.question = question
       return out
     }
@@ -424,11 +440,19 @@ export async function sendCommand(
       return result as UnchangedTask
     }
     if (result.list_id === listId) {
-      if (result.kind === 'applied' && (result.action === 'create_todo' || result.action === 'complete_todo')) {
-        return result as AppliedCreate | AppliedTask
+      if (result.kind === 'applied') {
+        if (permissions === 'limited') {
+          throw new TypeError('Unconfirmed command response.')
+        }
+        if (result.action === 'create_todo' || result.action === 'complete_todo') {
+          return result as AppliedCreate | AppliedTask
+        }
+        if (permissions === 'full' && result.action === 'delete_todo') {
+          return result as AppliedTask
+        }
       }
       if (result.kind === 'preview' &&
-          (result.action === undefined || result.action === 'delete_todo') &&
+          (result.action === undefined || isCommandAction(result.action)) &&
           isNonEmptyString(result.token) && isNonEmptyString(result.title)) {
         return result as DeletePreview
       }
@@ -439,6 +463,10 @@ export async function sendCommand(
 
 const FORBIDDEN_TRANSCRIPT_CHARS = /[\x00-\x08\x0e-\x1f\x7f\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/
 
+function isPermissionMode(value: unknown): value is PermissionMode {
+  return value === 'limited' || value === 'standard' || value === 'full'
+}
+
 function isServerSettings(value: unknown): value is ServerSettings {
   if (!isRecord(value)) return false
   // Fail closed if any unexpected secret field is ever present in a server response.
@@ -446,6 +474,7 @@ function isServerSettings(value: unknown): value is ServerSettings {
   const validOverrides = Array.isArray(value.env_overrides) &&
     value.env_overrides.every(item => typeof item === 'string' && /^[A-Z][A-Z0-9_]{0,63}$/.test(item))
   return (value.action_mode === 'mock' || value.action_mode === 'live') &&
+    isPermissionMode(value.ai_permissions) &&
     typeof value.has_model_api_key === 'boolean' &&
     typeof value.has_stt_api_key === 'boolean' &&
     isNullableString(value.model_name) &&

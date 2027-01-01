@@ -86,8 +86,9 @@ export function TaskWorkspaceBody({
   flatTasks,
   todayCompletedOpen,
   onToggleTodayCompleted,
-  onComplete,
+  onToggleComplete,
   onDelete,
+  onRestore,
 }: {
   heading: string
   inTrash: boolean
@@ -102,8 +103,9 @@ export function TaskWorkspaceBody({
   flatTasks: Todo[] | null
   todayCompletedOpen: boolean
   onToggleTodayCompleted: () => void
-  onComplete: (task: Todo, checkbox: HTMLInputElement) => void
+  onToggleComplete: (task: Todo, checkbox: HTMLInputElement) => void
   onDelete: (task: Todo, button: HTMLButtonElement) => void
+  onRestore: (task: Todo, button: HTMLButtonElement) => void
 }) {
   const m = getMessages(lang)
 
@@ -119,8 +121,9 @@ export function TaskWorkspaceBody({
         busy={busy}
         recent={recent === task.id}
         lang={lang}
-        onComplete={onComplete}
+        onToggleComplete={onToggleComplete}
         onDelete={onDelete}
+        onRestore={onRestore}
       />
     ))
   }
@@ -188,7 +191,7 @@ export function TaskWorkspaceBody({
           </div>
           <span className="columns-col">{m.workspace.listCol}</span>
           <span className="columns-col">{m.workspace.dueCol}</span>
-          {!inTrash && <span aria-hidden="true" />}
+          <span aria-hidden="true" />
         </div>
         {flatTasks.length > 0 ? (
           <ul className="task-list">

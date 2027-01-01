@@ -123,7 +123,7 @@ def create_app(
             return error(
                 422,
                 "invalid_request",
-                "Check the models, language, key format and instructions (up to 500 characters).",
+                "Check the permissions, models, language, key format and instructions (up to 500 characters).",
                 headers=NO_STORE_HEADERS,
             )
         return error(422, "invalid_request", "Check the task fields, list and version.")
@@ -158,6 +158,7 @@ def create_app(
         try:
             status = runtime.update(
                 action_mode=body.action_mode if "action_mode" in fields else None,
+                ai_permissions=body.ai_permissions if "ai_permissions" in fields else None,
                 api_key=body.api_key if "api_key" in fields else None,
                 clear_api_key=body.clear_api_key,
                 update_model_name="model_name" in fields,
@@ -183,6 +184,7 @@ def create_app(
             resolve_command_provider(cfg),
             mode=cfg.action_mode,
             instructions=cfg.instructions,
+            permissions=cfg.ai_permissions,
         )
 
     @app.post("/api/commands/attachments")

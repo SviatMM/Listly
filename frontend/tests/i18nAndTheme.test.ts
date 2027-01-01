@@ -288,5 +288,21 @@ describe('English and Ukrainian interface localization', () => {
       localizeClientError(new Error('Request failed (429).'), 'fallback', 'uk'),
       'Помилка запиту (429).',
     )
+    assert.deepEqual(getMessages('en').settings.permissionLevels, {
+      limited: 'Limited',
+      standard: 'Standard',
+      full: 'Full',
+    })
+    assert.deepEqual(getMessages('uk').settings.permissionLevels, {
+      limited: 'Обмежені',
+      standard: 'Стандартні',
+      full: 'Повні',
+    })
+    assert.match(getMessages('en').row.reopenAria('Milk'), /active/i)
+    assert.match(getMessages('uk').row.reopenAria('Молоко'), /активн/i)
+    assert.match(getMessages('en').row.restoreAria('Milk'), /Restore/i)
+    assert.match(getMessages('uk').row.restoreAria('Молоко'), /Відновити/i)
+    const appShell = readFileSync(new URL('../src/AppShell.tsx', import.meta.url), 'utf8')
+    assert.doesNotMatch(appShell, /hint\(m\.status\.taskCreated\)/)
   })
 })

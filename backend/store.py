@@ -95,6 +95,30 @@ def complete_todo(path: Path, list_id: int, task_id: int, version: int) -> str:
         return "applied" if changed == 1 else "conflict"
 
 
+def reopen_todo(path: Path, list_id: int, task_id: int, version: int) -> str:
+    """Return a completed non-trashed task to open while preserving id, list, deadline, and description."""
+    with connection(path) as db:
+        db.execute("BEGIN IMMEDIATE")
+        row = db.execute(
+            "SELECT status, version FROM todos WHERE id = ? AND list_id = ? "
+            "AND deleted_at IS NULL",
+            (task_id, list_id),
+        ).fetchone()
+        if row is None:
+            return "not_found"
+        if row["version"] != version:
+            return "conflict"
+        if row["status"] == "open":
+            return "unchanged"
+        changed = db.execute(
+            "UPDATE todos SET status = 'open', version = version + 1 "
+            "WHERE id = ? AND list_id = ? AND version = ? "
+            "AND status = 'done' AND deleted_at IS NULL",
+            (task_id, list_id, version),
+        ).rowcount
+        return "applied" if changed == 1 else "conflict"
+
+
 def soft_delete_todo(path: Path, list_id: int, task_id: int, version: int) -> str:
     """A stale or missing preview target is a conflict, never a different task."""
     deleted_at = datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
@@ -103,6 +127,28 @@ def soft_delete_todo(path: Path, list_id: int, task_id: int, version: int) -> st
             "UPDATE todos SET deleted_at = ?, version = version + 1 "
             "WHERE id = ? AND list_id = ? AND version = ? AND deleted_at IS NULL",
             (deleted_at, task_id, list_id, version),
+        ).rowcount
+        return "applied" if changed == 1 else "conflict"
+
+
+def restore_todo(path: Path, list_id: int, task_id: int, version: int) -> str:
+    """Restore a trashed task by clearing deleted_at, preserving id, list, status, deadline, and description."""
+    with connection(path) as db:
+        db.execute("BEGIN IMMEDIATE")
+        row = db.execute(
+            "SELECT deleted_at, version FROM todos WHERE id = ? AND list_id = ?",
+            (task_id, list_id),
+        ).fetchone()
+        if row is None:
+            return "not_found"
+        if row["version"] != version:
+            return "conflict"
+        if row["deleted_at"] is None:
+            return "unchanged"
+        changed = db.execute(
+            "UPDATE todos SET deleted_at = NULL, version = version + 1 "
+            "WHERE id = ? AND list_id = ? AND version = ? AND deleted_at IS NOT NULL",
+            (task_id, list_id, version),
         ).rowcount
         return "applied" if changed == 1 else "conflict"
 

@@ -8,6 +8,7 @@ afterEach(() => { globalThis.fetch = originalFetch })
 
 const validSettings: ServerSettings = {
   action_mode: 'mock',
+  ai_permissions: 'limited',
   has_model_api_key: false,
   has_stt_api_key: false,
   model_name: null,
@@ -101,15 +102,25 @@ it('reads and updates local server settings with no-store cache and rejects leak
   }
   assert.deepEqual(await updateSettings({ action_mode: 'live', api_key: 'sk-dummy' }), liveSettings)
 
-  // Fail closed if any server response unexpectedly contains a raw key field
-  for (const leaked of [
+  // Fail closed if any server response unexpectedly contains a raw key field or invalid permission mode
+  for (const bad of [
     { ...liveSettings, api_key: 'sk-leak' },
     { ...liveSettings, model_api_key: 'sk-leak' },
     { ...liveSettings, stt_api_key: 'sk-leak' },
+    { ...liveSettings, ai_permissions: 'admin' },
+    { ...liveSettings, ai_permissions: null },
   ]) {
-    globalThis.fetch = async () => Response.json(leaked)
+    globalThis.fetch = async () => Response.json(bad)
     await assert.rejects(readSettings(), TypeError)
     await assert.rejects(updateSettings({ action_mode: 'mock' }), TypeError)
+  }
+
+  for (const level of ['limited', 'standard', 'full'] as const) {
+    globalThis.fetch = async (_url, init) => {
+      assert.deepEqual(JSON.parse(String(init?.body)), { ai_permissions: level })
+      return Response.json({ ...validSettings, ai_permissions: level })
+    }
+    assert.equal((await updateSettings({ ai_permissions: level })).ai_permissions, level)
   }
 })
 

@@ -16,6 +16,7 @@ from .actions import ActionError
 from .commands import (
     BULK_COMMAND,
     MUTATION_IMPERATIVES,
+    PERMISSION_CHANGE_COMMAND,
     has_compound_action,
     is_negated_command,
     is_status_question,
@@ -230,6 +231,7 @@ def _is_blocked_text(
         or is_status_question(text)
         or has_compound_action(text)
         or BULK_COMMAND.search(text)
+        or PERMISSION_CHANGE_COMMAND.search(text)
         or _MULTI_TASK_REQUEST.search(text)
         or re.search(r"[#№;]|://", text)
         or (local_date is None and has_schedule_cue(text))

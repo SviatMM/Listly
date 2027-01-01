@@ -35,6 +35,12 @@ def test_persistence_restart_and_no_command_injection_in_demo(tmp_path, monkeypa
     assert cfg.instructions == PREFERENCES and cfg.action_mode == "mock"
     with TestClient(create_app(path, settings=cfg, env_file=env)) as client:
         assert client.get("/api/settings").json()["instructions"] == PREFERENCES
+        # Default Limited mode drafts create commands without mutating SQLite
+        draft = client.post("/api/commands", json={"list_id": 1, "text": "Add Milk"})
+        assert draft.json() == {"kind": "draft", "list_id": 1, "title": "Milk"}
+        assert client.get("/api/tasks").json()["todos"] == []
+        # Standard mode auto-applies unambiguous Demo create and ignores instructions
+        assert client.put("/api/settings", json={"ai_permissions": "standard"}).status_code == 200
         res = client.post("/api/commands", json={"list_id": 1, "text": "Add Milk"})
         assert res.json()["action"] == "create_todo"
         assert client.get("/api/tasks").json()["todos"][0]["title"] == "Milk"
@@ -81,7 +87,8 @@ def test_live_style_is_data_only_and_title_requires_manual_review(tmp_path):
         res = client.post("/api/commands", json={"list_id": 1, "text": "Delete #1"})
         assert res.json()["kind"] == "preview" and client.get("/api/tasks").json() == before
         res = client.post("/api/commands", json={"list_id": 1, "text": "Complete #1"})
-        assert res.json()["action"] == "complete_todo" and len(seen) == 3
+        assert res.json()["kind"] == "preview" and res.json()["action"] == "complete_todo" and len(seen) == 3
+        assert client.get("/api/tasks").json() == before
 
 
 @pytest.mark.parametrize("change", [

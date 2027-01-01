@@ -14,8 +14,9 @@ export function TaskRow({
   busy,
   recent,
   lang = 'en',
-  onComplete,
+  onToggleComplete,
   onDelete,
+  onRestore,
 }: {
   task: Todo
   list?: TaskList
@@ -25,8 +26,9 @@ export function TaskRow({
   busy: boolean
   recent: boolean
   lang?: InterfaceLanguage
-  onComplete: (task: Todo, checkbox: HTMLInputElement) => void
+  onToggleComplete: (task: Todo, checkbox: HTMLInputElement) => void
   onDelete: (task: Todo, button: HTMLButtonElement) => void
+  onRestore: (task: Todo, button: HTMLButtonElement) => void
 }) {
   const trigger = useRef<HTMLButtonElement>(null)
   const [menu, setMenu] = useState<'above' | 'below' | null>(null)
@@ -50,17 +52,17 @@ export function TaskRow({
     <li className={rowClass}>
       <div className="task-main">
         {!inTrash && (
-          <label className={`complete-control${complete || busy ? ' is-disabled' : ''}`}>
+          <label className={`complete-control${busy ? ' is-disabled' : ''}`}>
             <input
               type="checkbox"
               checked={complete}
-              disabled={complete || busy}
+              disabled={busy}
               aria-label={
                 complete
-                  ? t.completedAria(task.title, task.id)
+                  ? t.reopenAria(task.title, task.id)
                   : t.markCompleteAria(task.title, task.id)
               }
-              onChange={event => onComplete(task, event.currentTarget)}
+              onChange={event => onToggleComplete(task, event.currentTarget)}
             />
             <span className="checkbox-visual" aria-hidden="true">
               {complete && <Icon name="check" size={12} />}
@@ -101,7 +103,20 @@ export function TaskRow({
         </span>
       )}
 
-      {!inTrash && (
+      {inTrash ? (
+        <div className="row-actions">
+          <button
+            type="button"
+            className="restore-task"
+            disabled={busy}
+            aria-label={t.restoreAria(task.title, task.id)}
+            onClick={event => onRestore(task, event.currentTarget)}
+          >
+            <Icon name="restore" size={14} />
+            <span>{t.restore}</span>
+          </button>
+        </div>
+      ) : (
         <div className="row-actions"
           onBlur={event => {
             if (!event.currentTarget.contains(event.relatedTarget)) setMenu(null)
@@ -114,7 +129,7 @@ export function TaskRow({
               trigger.current?.focus()
             }
           }}>
-          <button type="button" ref={trigger} disabled={busy} aria-expanded={!!menu}
+          <button type="button" className="row-menu-btn" ref={trigger} disabled={busy} aria-expanded={!!menu}
             aria-label={t.actionsFor(task.title, task.id)}
             onClick={event => {
               event.currentTarget.focus()

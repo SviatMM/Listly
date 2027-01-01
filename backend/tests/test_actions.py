@@ -127,7 +127,8 @@ def test_selection_contract_rejects_wrong_shapes_without_mutation(client):
         select("complete_todo", task_id) | {"proposal": {"action": "complete_todo", "id": 2**63}},
         select("complete_todo", task_id) | {"proposal": {"action": "complete_todo", "id": task_id, "extra": 1}},
         select("complete_todo", task_id) | {"proposal": {"action": "delete_todo", "id": "1"}},
-        select("complete_todo", task_id) | {"proposal": {"action": "restore_todo", "id": task_id}},
+        select("complete_todo", task_id) | {"proposal": {"action": "hard_delete", "id": task_id}},
+        select("complete_todo", task_id) | {"proposal": {"action": "set_permissions", "id": task_id}},
     ]
     for payload in invalid:
         response = client.post("/api/actions", json=payload)

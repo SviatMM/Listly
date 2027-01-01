@@ -196,6 +196,7 @@ export function AppShell() {
   const inCalendar = page === 'Calendar' || (settingsOpen && previousPage === 'Calendar')
   const commandList = (inCalendar ? calendarTarget : activeList) ?? defaultList ?? lists[0]
   const mode = data?.mode ?? settings?.action_mode
+  const aiPermissions = settings?.ai_permissions ?? 'limited'
   const busy = saving || loading || settingsSaving
 
   const voice = useVoiceDictation({
@@ -552,8 +553,7 @@ export function AppShell() {
           setView(`list:${result.list_id}`)
         }
         setRecent(result.id)
-        if (reviewTitle && page === 'Tasks') setCompletion(m.status.taskCreated)
-        else if (settingsOpen || reviewTitle) hint(m.status.taskCreated)
+        if (reviewTitle) setCompletion(m.status.taskCreated)
         else setNotice(m.status.taskCreated)
         setNoticeAction(reviewTitle || settingsOpen || page === 'Tasks' ? null : {
           label: m.status.viewInTasks, targetView: `list:${result.list_id}`, highlightId: result.id,
@@ -638,7 +638,7 @@ export function AppShell() {
       const result = choice && choices?.action
         ? await applyTaskAction(listId, choice.version, choices.action, choice.id)
         : files.length ? await sendFileCommand(listId, submittedText, files, localDate, activeClarify, lang)
-        : await sendCommand(listId, submittedText, undefined, localDate, activeClarify)
+        : await sendCommand(listId, submittedText, undefined, localDate, activeClarify, aiPermissions)
       if (result.kind === 'draft') {
         if (hasUnconfirmedDraft) {
           islandError(m.status.finishOpenDraft)
@@ -682,21 +682,38 @@ export function AppShell() {
       }
       if (result.kind === 'preview') {
         const target = todos.find(task => task.id === result.id && task.list_id === listId)
-        if (!target || target.deleted_at || target.title !== result.title) {
-          throw new TypeError('Unverified delete preview.')
+        if (!target || target.deleted_at || target.title !== result.title ||
+            (result.action === 'complete_todo' && target.status !== 'open')) {
+          throw new TypeError('Unverified task preview.')
         }
         commandDeletePending.current = true
         setPendingDelete(result)
       } else if (result.kind === 'applied' && result.action === 'create_todo') {
-        if (mode === 'live') {
+        if (aiPermissions === 'limited') {
           throw new TypeError('Unverified task creation.')
         }
         if (await refresh({ id: result.id, listId, state: 'open' })) {
           setRecent(result.id)
-          hint(m.status.taskCreated)
+          setCompletion(m.status.taskCreated)
           setCommand('')
         }
+      } else if (result.kind === 'applied' && result.action === 'delete_todo') {
+        if (aiPermissions !== 'full') {
+          throw new TypeError('Unverified task deletion.')
+        }
+        if (await refresh({ id: result.id, listId, state: 'trash' })) {
+          setRecent(result.id)
+          setCommand('')
+          setCompletion(m.status.taskMovedToTrash)
+          setNotice(m.status.taskMovedToTrash)
+          setNoticeAction({
+            label: m.status.viewInTrash,
+            targetView: 'trash',
+            highlightId: result.id,
+          })
+        }
       } else if (await showCompletion(result.id, listId, result.kind === 'unchanged')) {
+        setRecent(result.id)
         setCommand('')
       }
     } catch (err) {
@@ -714,8 +731,10 @@ export function AppShell() {
     }
   }
 
-  async function complete(task: Todo, checkbox: HTMLInputElement) {
-    if (saving || task.status !== 'open' || task.deleted_at) return
+  async function toggleComplete(task: Todo, checkbox: HTMLInputElement) {
+    if (saving || task.deleted_at) return
+    const reopening = task.status === 'done'
+    const action = reopening ? 'reopen_todo' : 'complete_todo'
     if (voice.voiceState !== 'idle') voice.cancelVoice(true)
     completeTrigger.current = checkbox
     pendingFocus.current = 'complete'
@@ -723,13 +742,68 @@ export function AppShell() {
     clearNotice()
     setError('')
     try {
-      const result = await applyTaskAction(task.list_id, task.version, 'complete_todo', task.id)
-      if ('action' in result && result.action !== 'complete_todo') {
+      const result = await applyTaskAction(task.list_id, task.version, action, task.id)
+      if ('action' in result && result.action !== action) {
         throw new TypeError('Unexpected action response.')
       }
-      await showCompletion(task.id, task.list_id, result.kind === 'unchanged')
+      if (reopening) {
+        if (await refresh({ id: task.id, listId: task.list_id, state: 'open' })) {
+          const message = result.kind === 'unchanged' ? m.status.taskAlreadyActive : m.status.taskReopened
+          setRecent(task.id)
+          setCompletion(message)
+          if (!viewIncludesTask({ ...task, status: 'open' }, view)) {
+            const targetList = lists.find(item => item.id === task.list_id)
+            setNotice(message)
+            setNoticeAction({
+              label: targetList ? m.status.viewInList(targetList.name) : m.status.viewInTasks,
+              targetView: `list:${task.list_id}`,
+              highlightId: task.id,
+            })
+          }
+        }
+      } else {
+        await showCompletion(task.id, task.list_id, result.kind === 'unchanged')
+      }
     } catch (err) {
-      await recover(err, m.status.completeUncertain)
+      await recover(err, reopening ? m.status.reopenUncertain : m.status.completeUncertain)
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  async function restoreTask(task: Todo, button: HTMLButtonElement) {
+    if (saving || !task.deleted_at) return
+    if (voice.voiceState !== 'idle') voice.cancelVoice(true)
+    deleteTrigger.current = button
+    pendingFocus.current = 'delete'
+    setSaving(true)
+    clearNotice()
+    setError('')
+    try {
+      const result = await applyTaskAction(task.list_id, task.version, 'restore_todo', task.id)
+      if ('action' in result && result.action !== 'restore_todo') {
+        throw new TypeError('Unexpected action response.')
+      }
+      deleteTrigger.current = null
+      const expectedState = task.status === 'done' ? 'done' : 'open'
+      if (await refresh({ id: task.id, listId: task.list_id, state: expectedState })) {
+        const message = result.kind === 'unchanged' ? m.status.taskAlreadyRestored : m.status.taskRestored
+        const targetList = lists.find(item => item.id === task.list_id)
+        setRecent(task.id)
+        setCompletion(message)
+        setNotice(message)
+        setNoticeAction(
+          expectedState === 'done'
+            ? { label: m.status.viewInCompleted, targetView: 'completed', highlightId: task.id }
+            : {
+                label: targetList ? m.status.viewInList(targetList.name) : m.status.viewInTasks,
+                targetView: `list:${task.list_id}`,
+                highlightId: task.id,
+              },
+        )
+      }
+    } catch (err) {
+      await recover(err, m.status.restoreUncertain)
     } finally {
       setSaving(false)
     }
@@ -760,32 +834,43 @@ export function AppShell() {
   async function finishDelete(accept: boolean) {
     const preview = pendingDelete
     if (!preview || saving) return
+    const expectedAction = preview.action ?? 'delete_todo'
     const fromCommand = commandDeletePending.current
     commandDeletePending.current = false
+    if (fromCommand) pendingFocus.current = 'command'
     setSaving(true)
     clearNotice()
     setError('')
     try {
-      const result = await resolveDelete(preview.token, accept)
+      const result = await resolveDelete(preview.token, accept, undefined, expectedAction)
       confirmDialog.current?.close()
       setPendingDelete(undefined)
       if (!accept) {
-        setNotice(m.status.deleteCancelled)
+        setNotice(expectedAction === 'complete_todo' ? m.status.completeCancelled : m.status.deleteCancelled)
         return
       }
       if (
         !('action' in result) ||
-        result.action !== 'delete_todo' ||
+        result.action !== expectedAction ||
         result.id !== preview.id ||
         result.list_id !== preview.list_id
       ) {
-        throw new TypeError('Delete result did not match the preview.')
+        throw new TypeError('Confirmation result did not match the preview.')
+      }
+      if (expectedAction === 'complete_todo') {
+        const verified = await showCompletion(preview.id, preview.list_id, false)
+        if (verified) {
+          if (fromCommand) setCommand('')
+          setRecent(preview.id)
+        }
+        return
       }
       deleteTrigger.current = null
       const verified = await refresh({ id: preview.id, listId: preview.list_id, state: 'trash' })
       if (verified) {
         if (fromCommand) setCommand('')
         setRecent(preview.id)
+        setCompletion(m.status.taskMovedToTrash)
         setNotice(m.status.taskMovedToTrash)
         setNoticeAction({
           label: m.status.viewInTrash,
@@ -796,7 +881,7 @@ export function AppShell() {
     } catch (err) {
       confirmDialog.current?.close()
       setPendingDelete(undefined)
-      await recover(err, m.status.deleteUncertain)
+      await recover(err, expectedAction === 'complete_todo' ? m.status.completeUncertain : m.status.deleteUncertain)
     } finally {
       setSaving(false)
     }
@@ -1001,7 +1086,8 @@ export function AppShell() {
                 flatTasks={flatTasks}
                 todayCompletedOpen={todayCompletedOpen}
                 onToggleTodayCompleted={() => setTodayCompletedOpen(prev => !prev)}
-                onComplete={complete}
+                onToggleComplete={toggleComplete}
+                onRestore={restoreTask}
                 onDelete={startDelete}
               />
             )}

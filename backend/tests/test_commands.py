@@ -5,11 +5,18 @@ from fastapi.testclient import TestClient
 
 from backend import commands, store
 from backend.app import create_app
+from backend.config import Settings
 
 
 @pytest.fixture
 def api(tmp_path):
-    with TestClient(create_app(tmp_path / "demo.db")) as client:
+    with TestClient(create_app(tmp_path / "demo.db", settings=Settings(ai_permissions="standard"))) as client:
+        yield client
+
+
+@pytest.fixture
+def limited_api(tmp_path):
+    with TestClient(create_app(tmp_path / "limited.db")) as client:
         yield client
 
 
@@ -238,13 +245,13 @@ def test_provider_error_boundary_and_unexpected_json_500(tmp_path):
     ("Add milk tomorrow at 4:35 p.m.", "milk", "16:35"),
     ("Tomorrow at seven in the evening run", "run", "19:00"),
 ])
-def test_scheduled_draft_uses_browser_day_without_writing(api, text, title, time):
-    before = snapshot(api)
+def test_scheduled_draft_uses_browser_day_without_writing(limited_api, text, title, time):
+    before = snapshot(limited_api)
     body = {"list_id": 1, "text": text, "local_date": "2026-12-31"}
-    assert api.post("/api/commands", json=body).json() == {
+    assert limited_api.post("/api/commands", json=body).json() == {
         "kind": "draft", "list_id": 1, "title": title, "due_date": "2027-01-01", "due_time": time,
     }
-    assert snapshot(api) == before
+    assert snapshot(limited_api) == before
 
 
 def test_invalid_or_ambiguous_schedule_never_executes(api):
@@ -299,17 +306,17 @@ def test_invalid_or_ambiguous_schedule_never_executes(api):
     ("Мені треба піти в зал на десяту ранку", "піти в зал", "2026-12-31", "10:00"),
     ("I need to go to the gym at 10 AM", "go to the gym", "2026-12-31", "10:00"),
 ])
-def test_natural_time_only_today_and_word_order_drafts(api, text, title, due_date, due_time):
-    before = snapshot(api)
+def test_natural_time_only_today_and_word_order_drafts(limited_api, text, title, due_date, due_time):
+    before = snapshot(limited_api)
     body = {"list_id": 1, "text": text, "local_date": "2026-12-31"}
-    assert api.post("/api/commands", json=body).json() == {
+    assert limited_api.post("/api/commands", json=body).json() == {
         "kind": "draft",
         "list_id": 1,
         "title": title,
         "due_date": due_date,
         "due_time": due_time,
     }
-    assert snapshot(api) == before
+    assert snapshot(limited_api) == before
 
 
 @pytest.mark.parametrize("text", [

@@ -12,14 +12,17 @@ from urllib.parse import urlparse
 from .schemas import clean_instructions
 
 ActionMode = Literal["mock", "live"]
+PermissionMode = Literal["limited", "standard", "full"]
 SpeechLanguage = Literal["auto", "uk", "en"]
 
 DEFAULT_OPENAI_BASE_URL = "https://api.openai.com/v1"
 DEFAULT_MODEL_TIMEOUT_SECONDS = 12.0
 DEFAULT_STT_TIMEOUT_SECONDS = 25.0
+VALID_PERMISSION_MODES = frozenset({"limited", "standard", "full"})
 VALID_SPEECH_LANGUAGES = frozenset({"auto", "uk", "en"})
 MANAGED_ENV_KEYS = (
     "ACTION_MODE",
+    "AI_PERMISSIONS",
     "MODEL_API_KEY",
     "STT_API_KEY",
     "MODEL_NAME",
@@ -150,9 +153,19 @@ def _parse_speech_language(raw: str | None) -> SpeechLanguage:
     return cleaned  # type: ignore[return-value]
 
 
+def _parse_permission_mode(raw: str | None) -> PermissionMode:
+    if raw is None or not raw.strip():
+        return "limited"
+    cleaned = raw.strip().lower()
+    if cleaned not in VALID_PERMISSION_MODES:
+        raise ValueError("AI_PERMISSIONS must be 'limited', 'standard', or 'full'.")
+    return cleaned  # type: ignore[return-value]
+
+
 @dataclass(frozen=True)
 class Settings:
     action_mode: ActionMode = "mock"
+    ai_permissions: PermissionMode = "limited"
     model_api_key: str | None = None
     model_name: str | None = None
     stt_api_key: str | None = None
@@ -170,6 +183,7 @@ class Settings:
         has_stt_key = bool(self.stt_api_key)
         return {
             "action_mode": self.action_mode,
+            "ai_permissions": self.ai_permissions,
             "has_model_api_key": has_model_key,
             "has_stt_api_key": has_stt_key,
             "model_name": self.model_name,
@@ -230,6 +244,7 @@ class Settings:
         ordered_overrides = tuple(k for k in MANAGED_ENV_KEYS if k in active_overrides)
         return cls(
             action_mode=raw_mode,  # type: ignore[arg-type]
+            ai_permissions=_parse_permission_mode(merged.get("AI_PERMISSIONS")),
             model_api_key=model_key,
             model_name=_clean_optional(merged.get("MODEL_NAME")),
             stt_api_key=stt_key,
@@ -272,6 +287,7 @@ class RuntimeSettings:
         self,
         *,
         action_mode: ActionMode | None = None,
+        ai_permissions: PermissionMode | None = None,
         api_key: str | None = None,
         clear_api_key: bool = False,
         update_model_name: bool = False,
@@ -284,6 +300,7 @@ class RuntimeSettings:
         with self._lock:
             cur = self._current
             next_mode = action_mode if action_mode is not None else cur.action_mode
+            next_permissions = ai_permissions if ai_permissions is not None else cur.ai_permissions
             if clear_api_key:
                 next_model_key = None
                 next_stt_key = None
@@ -301,6 +318,7 @@ class RuntimeSettings:
             candidate = replace(
                 cur,
                 action_mode=next_mode,
+                ai_permissions=next_permissions,
                 model_api_key=next_model_key,
                 stt_api_key=next_stt_key,
                 model_name=next_model_name,
@@ -315,6 +333,8 @@ class RuntimeSettings:
                 updates: dict[str, str | None] = {}
                 if action_mode is not None:
                     updates["ACTION_MODE"] = candidate.action_mode
+                if ai_permissions is not None:
+                    updates["AI_PERMISSIONS"] = candidate.ai_permissions
                 if update_model_name:
                     updates["MODEL_NAME"] = candidate.model_name
                 if update_stt_model:

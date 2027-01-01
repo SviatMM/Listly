@@ -1,5 +1,5 @@
 import { useRef, useState, type FormEvent, type ReactNode } from 'react'
-import type { ServerSettings, SettingsUpdate, SpeechLanguage, TaskList } from './api'
+import type { PermissionMode, ServerSettings, SettingsUpdate, SpeechLanguage, TaskList } from './api'
 import { getMessages } from './i18n.ts'
 import {
   PRESET_IDS,
@@ -277,6 +277,20 @@ export function Settings({ tab, settings, busy, loading, lists, defaultList, pre
                   <button className="demo-switch" type="button" role="switch" aria-checked={demo}
                     aria-label={t.demoMode} title={demo ? t.switchToLive : t.switchToDemo}
                     onClick={() => void onSave({ action_mode: demo ? 'live' : 'mock' })} />
+                </Row>
+                <Row label={t.permissions} hint={t.permissionHints[settings.ai_permissions]}>
+                  <span className="model-select">
+                    <select
+                      aria-label={t.permissions}
+                      value={settings.ai_permissions}
+                      onChange={e => void onSave({ ai_permissions: e.target.value as PermissionMode })}
+                    >
+                      {(['limited', 'standard', 'full'] as const).map(level => (
+                        <option key={level} value={level}>{t.permissionLevels[level]}</option>
+                      ))}
+                    </select>
+                    <Icon name="chevronDown" size={15} />
+                  </span>
                 </Row>
                 <Row label={t.interfaceLanguage}>
                   <span className="model-select">

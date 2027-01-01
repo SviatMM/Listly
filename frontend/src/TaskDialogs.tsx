@@ -160,6 +160,7 @@ export function DeleteConfirmDialog({
   onResolve: (accept: boolean) => void
 }) {
   const t = getMessages(lang).dialog
+  const isComplete = preview?.action === 'complete_todo'
   return (
     <dialog
       ref={dialogRef}
@@ -172,7 +173,7 @@ export function DeleteConfirmDialog({
       }}
     >
       <div className="dialog-header">
-        <h2 id="delete-heading">{t.deleteHeading}</h2>
+        <h2 id="delete-heading">{isComplete ? t.completeHeading : t.deleteHeading}</h2>
         <button
           type="button"
           className="dialog-close"
@@ -198,7 +199,7 @@ export function DeleteConfirmDialog({
           )}
         </div>
         <p className="dialog-note">
-          {t.trashReadOnly}
+          {isComplete ? t.completeNote : t.trashReadOnly}
         </p>
       </div>
       <div className="dialog-footer">
@@ -213,11 +214,11 @@ export function DeleteConfirmDialog({
         </button>
         <button
           type="button"
-          className="secondary-button"
+          className={isComplete ? 'primary-button' : 'secondary-button'}
           disabled={saving}
           onClick={() => onResolve(true)}
         >
-          {saving ? t.working : t.moveToTrash}
+          {saving ? t.working : isComplete ? t.completeAction : t.moveToTrash}
         </button>
       </div>
     </dialog>

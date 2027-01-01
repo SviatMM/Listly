@@ -14,6 +14,7 @@ export type IconName =
   | 'checkCircle'
   | 'check'
   | 'trash'
+  | 'restore'
   | 'plus'
   | 'clock'
   | 'chevronDown'
@@ -82,6 +83,10 @@ function renderIcon(name: IconName) {
     case 'trash':
       return (
         <path d="M4.5 6.5h15M9 6.5V4.75A1.75 1.75 0 0 1 10.75 3h2.5A1.75 1.75 0 0 1 15 4.75V6.5M6.5 6.5l.75 12a2 2 0 0 0 2 1.85h5.5a2 2 0 0 0 2-1.85l.75-12M10 11v5M14 11v5" />
+      )
+    case 'restore':
+      return (
+        <path d="M4 9V4m0 5h5M4.5 9a8 8 0 1 1 1.6 8.3" />
       )
     case 'plus':
       return <path d="M12 5v14M5 12h14" />

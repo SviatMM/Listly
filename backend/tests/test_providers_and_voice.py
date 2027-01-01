@@ -66,9 +66,11 @@ def make_live_client(
     api_key="sk-test-secret-do-not-leak",
     model="test-llm-model",
     stt_model="test-stt-model",
+    ai_permissions="limited",
 ):
     settings = Settings(
         action_mode="live",
+        ai_permissions=ai_permissions,
         model_api_key=api_key,
         model_name=model,
         stt_api_key=api_key,
@@ -260,7 +262,7 @@ def test_openai_command_provider_contract_natural_ua_en_and_minimal_context(tmp_
             propose_fn=OpenAICommandProvider(
                 api_key="sk-test", model="test-llm", transport=httpx2.MockTransport(complete_handler)
             ),
-            settings=Settings(action_mode="live"),
+            settings=Settings(action_mode="live", ai_permissions="standard"),
         )
         with TestClient(app2) as c2:
             r2 = c2.post("/api/commands", json={"list_id": 1, "text": "Could you mark Buy tea as done, please?"})
@@ -644,7 +646,7 @@ def test_premortem_guards_candidate_cap_apostrophe_reasoning_origin_and_punctuat
         stt_calls += 1
         return httpx2.Response(200, json={"text": "..."})
 
-    app = make_live_client(tmp_path, llm_handler=llm_handler, stt_handler=stt_handler)
+    app = make_live_client(tmp_path, llm_handler=llm_handler, stt_handler=stt_handler, ai_permissions="standard")
     with TestClient(app) as client:
         path = tmp_path / "live.db"
         with store.connection(path) as db:
@@ -737,13 +739,15 @@ def test_audit_p1_regressions_negations_disjoint_multi_targets_redirects_and_lar
 
         assert client.get("/api/tasks").json() == before
 
-        # Subsumed title ("Tea" inside "Green tea") still completes uniquely as Green tea (#2)
+        # Subsumed title ("Tea" inside "Green tea") still completes uniquely as Green tea (#2) in Standard mode
+        assert client.put("/api/settings", json={"ai_permissions": "standard"}).status_code == 200
         next_proposal = {"kind": "action", "action": "complete_todo", "title": None, "id": 2}
         nested = client.post("/api/commands", json={"list_id": 1, "text": "Complete Green tea"})
         assert nested.status_code == 200
         assert nested.json() == {"kind": "applied", "action": "complete_todo", "list_id": 1, "id": 2}
 
-        # Negation inside task title after leading create verb returns review-only draft cleanly
+        # Negation inside task title after leading create verb returns review-only draft in Limited mode
+        assert client.put("/api/settings", json={"ai_permissions": "limited"}).status_code == 200
         next_proposal = {"kind": "draft", "title": "Не забути молоко", "due_date": None, "due_time": None, "question": None}
         neg_title = client.post("/api/commands", json={"list_id": 1, "text": "Додай Не забути молоко"})
         assert neg_title.status_code == 200
@@ -923,7 +927,8 @@ def test_task_titles_containing_negation_word_preserve_create_and_safe_clarify_o
         assert r_ambig.status_code == 200 and r_ambig.json() == {"kind": "clarify", "candidates": []}
         assert client.get("/api/tasks").json() == before_ambig
 
-        # 4. Explicit positive #1 on task titled "Не забути молоко" completes safely
+        # 4. Explicit positive #1 on task titled "Не забути молоко" completes safely in Standard mode
+        assert client.put("/api/settings", json={"ai_permissions": "standard"}).status_code == 200
         next_proposal = {"action": "complete_todo", "id": 1}
         r_id = client.post("/api/commands", json={"list_id": 1, "text": "Заверши #1"})
         assert r_id.status_code == 200
