@@ -95,7 +95,7 @@ export function TaskNavigation({
           </button>
         ))}
       </nav>
-      <nav id="sidebar" aria-label={t.viewsAria(section)}>
+      <nav id="sidebar" data-section={section} aria-label={t.viewsAria(section)}>
         {section === 'Tasks' ? (
           <>
             <div className="sidebar-title">

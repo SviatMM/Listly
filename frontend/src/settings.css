@@ -113,7 +113,7 @@
   .setting-value { max-width: 100%; flex-shrink: 1; }
   .setting-value input { width: 165px; }
   .setting-value select { max-width: 160px; }
-  .settings-segmented button { width: 60px; }
+  .settings-segmented button { min-width: 60px; width: auto; padding: 0 8px; }
   .theme-options { width: 100%; justify-content: space-between; gap: 10px; }
   .theme-options button { width: 30%; }
   .theme-preview { width: 100%; }

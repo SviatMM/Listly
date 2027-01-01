@@ -53,6 +53,7 @@ import {
   createLatestRequestGuard,
   formatRecoveryError,
   isReloadDisabled,
+  localizeClientError,
   nextPendingClarify,
   restoreFocus,
   runLatestRefresh,
@@ -346,7 +347,7 @@ export function AppShell() {
     } catch (err) {
       if (!settingsGuard.current.isLatest(requestId)) return
       if (surfaceError) {
-        setSettingsError(err instanceof Error && err.message ? err.message : m.settings.couldNotLoad)
+        setSettingsError(localizeClientError(err, m.settings.couldNotLoad, lang))
       }
     } finally {
       if (settingsGuard.current.isLatest(requestId)) {
@@ -495,6 +496,7 @@ export function AppShell() {
     if (patch.language && patch.language !== preferences.language) {
       clearNotice()
       setError('')
+      setSettingsError('')
     }
     setSettingsNotice(savePreferences(next) ? '' : getMessages(next.language).settings.storageUnavailable)
   }
@@ -517,11 +519,7 @@ export function AppShell() {
       setSettingsNotice(message)
       return true
     } catch (err) {
-      setSettingsError(
-        err instanceof Error && err.message.trim()
-          ? err.message.trim()
-          : m.settings.couldNotSave,
-      )
+      setSettingsError(localizeClientError(err, m.settings.couldNotSave, lang))
       return false
     } finally {
       setSettingsSaving(false)
@@ -655,7 +653,7 @@ export function AppShell() {
         setNoticeAction(null)
         await refresh()
       } else {
-        setFormError(err instanceof Error ? err.message : m.dialog.couldNotSave)
+        setFormError(localizeClientError(err, m.dialog.couldNotSave, lang))
       }
     } finally {
       setSaving(false)
@@ -832,9 +830,7 @@ export function AppShell() {
           islandError(
             err instanceof TypeError && err.message === 'Request timed out.'
               ? m.status.sttTimedOut
-              : err instanceof Error && err.message.trim()
-                ? err.message.trim()
-                : m.status.sttFailed,
+              : localizeClientError(err, m.status.sttFailed, lang),
           )
         } finally {
           if (voiceAbortRef.current === abortController) {
@@ -943,7 +939,7 @@ export function AppShell() {
       const localDate = getLocalIsoDate()
       const result = choice && choices?.action
         ? await applyTaskAction(listId, choice.version, choices.action, choice.id)
-        : files.length ? await sendFileCommand(listId, submittedText, files, localDate, activeClarify)
+        : files.length ? await sendFileCommand(listId, submittedText, files, localDate, activeClarify, lang)
         : await sendCommand(listId, submittedText, undefined, localDate, activeClarify)
       if (result.kind === 'draft') {
         if (hasUnconfirmedDraft) {
@@ -1008,8 +1004,9 @@ export function AppShell() {
       }
     } catch (err) {
       if (files.length) {
-        islandError(err instanceof TypeError ? m.status.fileUnverified
-          : err instanceof Error ? err.message : m.status.fileFailed)
+        islandError(err instanceof TypeError
+          ? m.status.fileUnverified
+          : localizeClientError(err, m.status.fileFailed, lang))
         return
       }
       await refresh()

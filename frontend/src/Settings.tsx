@@ -51,7 +51,8 @@ function ThemePreview({ theme, preset }: { theme: Preferences['theme']; preset: 
         <path d="M49 9H13q-5 0-5 5v42q0 5 5 5h36Z" fill={colors.light.canvas} />
       </>}
       <rect x="11" y="12" width="17" height="46" rx="3" fill={theme === 'Dark' ? colors.dark.sidebar : colors.light.sidebar} />
-      <path d="M14 18h11M73 18h11" stroke={base.accent} strokeWidth="2" />
+      <path d="M14 18h11" stroke={theme === 'Dark' ? colors.dark.accent : colors.light.accent} strokeWidth="2" />
+      <path d="M73 18h11" stroke={base.accent} strokeWidth="2" />
       <path d="M14 24h11M14 30h11M34 17h22M42 30h31M42 40h39M42 50h24" stroke="#999" strokeWidth="2" />
       <path d="M34 30h4M34 40h4M34 50h4" stroke="#949494" strokeWidth="4" />
     </svg>

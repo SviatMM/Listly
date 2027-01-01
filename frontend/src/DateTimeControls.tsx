@@ -62,7 +62,7 @@ function buildMonthCells(cursor: MonthCursor, lang: InterfaceLanguage): Array<{ 
     cells.push({
       iso: toIsoDate(cursor.year, cursor.month, day),
       day,
-      label: capitalize(fullFmt.format(date)),
+      label: capitalize(fullFmt.format(date), lang),
     })
   }
   return cells
@@ -217,7 +217,7 @@ export function DatePickerRow({
 
   const tomorrowIso = addDaysIso(todayIso, 1)
   const nextWeekIso = addDaysIso(todayIso, 7)
-  const monthLabel = capitalize(DATE_FORMATTERS[lang].month.format(makeUtcDate(viewMonth.year, viewMonth.month, 1)))
+  const monthLabel = capitalize(DATE_FORMATTERS[lang].month.format(makeUtcDate(viewMonth.year, viewMonth.month, 1)), lang)
   const cells = buildMonthCells(viewMonth, lang)
 
   function toggleOpen() {

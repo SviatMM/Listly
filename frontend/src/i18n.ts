@@ -5,8 +5,8 @@ export function intlLocale(lang: InterfaceLanguage): 'en-US' | 'uk-UA' {
   return lang === 'uk' ? 'uk-UA' : 'en-US'
 }
 
-export function capitalize(text: string): string {
-  return text ? text[0].toLocaleUpperCase() + text.slice(1) : text
+export function capitalize(text: string, lang: InterfaceLanguage = 'en'): string {
+  return text ? text[0].toLocaleUpperCase(intlLocale(lang)) + text.slice(1) : text
 }
 
 export function pluralTasks(count: number, lang: InterfaceLanguage): string {
@@ -226,6 +226,8 @@ const en = {
     snapshotUnverified: 'The server response could not be verified. Reload the task list before trying this action again.',
     reloadBeforeRetry: (message: string) => `${message} Reload the list before retrying.`,
     checkListBeforeRetry: (message: string) => `${message} Check the list before retrying.`,
+    requestTimedOut: 'Request timed out.',
+    requestFailedStatus: (status: string) => `Request failed (${status}).`,
     clarifyCandidates: 'Which task did you mean?',
     clarifyFiles: 'Which single task should be drafted from this file?',
     clarifyGeneral: 'Could you clarify which single task, action, or time you meant?',
@@ -242,6 +244,8 @@ const en = {
     tooMany: 'Choose up to three files.',
     invalidType: 'Choose a non-sensitive JPG, PNG, WebP, PDF, DOCX, MD, JSON or TXT file.',
     invalidSize: 'Each file must be non-empty and at most 5 MiB.',
+    chooseToSend: 'Choose files to send.',
+    cannotRead: 'Cannot read this file. Choose it again.',
   },
   settings: {
     loading: 'Loading settings…',
@@ -523,7 +527,7 @@ const uk: Messages = {
     noSpeech: 'Мовлення не розпізнано. Спробуйте ще раз або введіть команду.',
     audioTooLarge: 'Аудіозапис завеликий (макс. 5 МБ). Спробуйте коротшу команду.',
     transcribingAudio: 'Розпізнавання аудіо…',
-    transcriptReady: 'Розшифровка готова. Перевірте й натисніть Надіслати.',
+    transcriptReady: 'Розшифровка готова. Перевірте й натисніть «Надіслати».',
     sttTimedOut: 'Час очікування розпізнавання вичерпано. Спробуйте ще раз або введіть команду.',
     sttFailed: 'Не вдалося розпізнати аудіо. Спробуйте ще раз або введіть команду.',
     micDisconnected: 'Мікрофон від’єднано. Спробуйте ще раз або введіть команду.',
@@ -543,6 +547,8 @@ const uk: Messages = {
     snapshotUnverified: 'Не вдалося перевірити відповідь сервера. Оновіть список задач перед повтором.',
     reloadBeforeRetry: (message: string) => `${message} Оновіть список перед повтором.`,
     checkListBeforeRetry: (message: string) => `${message} Перевірте список перед повтором.`,
+    requestTimedOut: 'Час очікування запиту вичерпано.',
+    requestFailedStatus: (status: string) => `Помилка запиту (${status}).`,
     clarifyCandidates: 'Яку саме задачу ви маєте на увазі?',
     clarifyFiles: 'Яку саме задачу створити з цього файлу?',
     clarifyGeneral: 'Уточніть, будь ласка, яку одну задачу чи час ви маєте на увазі?',
@@ -559,6 +565,8 @@ const uk: Messages = {
     tooMany: 'Оберіть не більше трьох файлів.',
     invalidType: 'Оберіть неконфіденційний файл JPG, PNG, WebP, PDF, DOCX, MD, JSON або TXT.',
     invalidSize: 'Кожен файл має бути непорожнім і розміром до 5 МіБ.',
+    chooseToSend: 'Оберіть файли для надсилання.',
+    cannotRead: 'Не вдалося прочитати цей файл. Оберіть його ще раз.',
   },
   settings: {
     loading: 'Завантаження налаштувань…',

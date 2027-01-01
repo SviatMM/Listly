@@ -333,10 +333,10 @@ export function fileSelectionError(files: File[], lang: InterfaceLanguage = 'en'
   return null
 }
 
-function encodeFile(file: File) {
+function encodeFile(file: File, lang: InterfaceLanguage = 'en') {
   return new Promise<string>((resolve, reject) => {
     const reader = new FileReader()
-    reader.onerror = reader.onabort = () => reject(new Error('Cannot read this file. Choose it again.'))
+    reader.onerror = reader.onabort = () => reject(new Error(getMessages(lang).files.cannotRead))
     reader.onload = () => resolve(String(reader.result).split(',')[1])
     reader.readAsDataURL(file)
   })
@@ -348,11 +348,12 @@ export async function sendFileCommand(
   files: File[],
   localDate?: string,
   clarifyContext?: ClarifyContext,
+  lang: InterfaceLanguage = 'en',
 ): Promise<TitleDraft | Clarification> {
-  const error = fileSelectionError(files)
-  if (error || !files.length) throw new Error(error ?? 'Choose files to send.')
+  const error = fileSelectionError(files, lang)
+  if (error || !files.length) throw new Error(error ?? getMessages(lang).files.chooseToSend)
   const uploads = await Promise.all(files.map(async file => ({
-    name: file.name, mime: file.type, data: await encodeFile(file),
+    name: file.name, mime: file.type, data: await encodeFile(file, lang),
   })))
   const result = await requestJson('/api/commands/attachments', {
     method: 'POST',

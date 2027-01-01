@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { afterEach, describe, it } from 'node:test'
-import { fileSelectionError, type Todo } from '../src/api.ts'
+import { fileSelectionError, sendFileCommand, type Todo } from '../src/api.ts'
 import { getMessages, pluralTasks } from '../src/i18n.ts'
 import {
   DEFAULT_PREFERENCES,
@@ -20,7 +20,7 @@ import {
   selectWeek,
 } from '../src/taskViews.ts'
 import { timeError } from '../src/timeInput.ts'
-import { formatRecoveryError } from '../src/uiGuards.ts'
+import { formatRecoveryError, localizeClientError } from '../src/uiGuards.ts'
 import { describeMicError } from '../src/voice.ts'
 
 const originalStorage = globalThis.localStorage
@@ -167,7 +167,15 @@ describe('theme presets swatches and contrast', () => {
         css.includes(`--ink: light-dark(${p.light.ink.toLowerCase()}, ${p.dark.ink.toLowerCase()})`),
         `CSS --ink mismatch for ${id}`,
       )
+      const hoverMatch = new RegExp(
+        `\\[data-preset="${id}"\\][\\s\\S]*?--accent-hover:\\s*light-dark\\((#[0-9a-f]{6}),\\s*(#[0-9a-f]{6})\\)`,
+      ).exec(css)
+      assert.ok(hoverMatch, `CSS --accent-hover missing for ${id}`)
+      assert.ok(contrastRatio('#FFFFFF', hoverMatch[1]) >= 4.5, `${id}.light --accent-hover contrast < 4.5`)
+      assert.ok(contrastRatio('#FFFFFF', hoverMatch[2]) >= 4.5, `${id}.dark --accent-hover contrast < 4.5`)
     }
+    assert.ok(css.includes('#sidebar[data-section="settings"] svg'), 'Mobile settings icon rule must use language-independent data-section')
+    assert.equal(css.includes('#sidebar[aria-label="settings views"]'), false, 'Do not couple CSS to English aria-label')
   })
 })
 
@@ -239,13 +247,37 @@ describe('English and Ukrainian interface localization', () => {
     assert.ok(candidate.includes('Відкрито'))
   })
 
-  it('localizes validation, mic, file, and recovery messages in Ukrainian while keeping English defaults', () => {
+  it('localizes validation, mic, file, and recovery messages in Ukrainian while keeping English defaults', async () => {
     assert.match(timeError('99:99', true, 'uk'), /ГГ:ХХ/)
     assert.match(timeError('10:00', false, 'uk'), /дату/)
     assert.match(describeMicError(new DOMException('Denied', 'NotAllowedError'), 'uk'), /мікрофона/)
     assert.match(instructionsError('a'.repeat(501), 'uk') ?? '', /500/)
     assert.match(validateSettingsDraft({ apiKey: 'bad key', modelName: '', sttModel: '' }, 'uk') ?? '', /ASCII/)
     assert.match(fileSelectionError([{ name: 'a.svg', size: 10 } as File], 'uk') ?? '', /JPG/)
-    assert.match(formatRecoveryError(new TypeError('Request timed out.'), 'fallback', 'uk'), /Перевірте список/)
+    await assert.rejects(sendFileCommand(1, '', [], undefined, undefined, 'uk'), /Оберіть файли/)
+    await assert.rejects(
+      sendFileCommand(1, '', [{ name: 'a.svg', size: 10 } as File], undefined, undefined, 'uk'),
+      /JPG/,
+    )
+    assert.equal(
+      formatRecoveryError(new TypeError('Request timed out.'), 'fallback', 'uk'),
+      'Час очікування запиту вичерпано. Перевірте список перед повтором.',
+    )
+    assert.equal(
+      formatRecoveryError(new TypeError('Request failed (502).'), 'fallback', 'uk'),
+      'Помилка запиту (502). Перевірте список перед повтором.',
+    )
+    assert.equal(
+      localizeClientError(new TypeError('Unconfirmed settings response.'), 'Не вдалося зберегти налаштування.', 'uk'),
+      'Не вдалося зберегти налаштування.',
+    )
+    assert.equal(
+      localizeClientError(new Error('Could not load settings.'), 'Не вдалося завантажити налаштування.', 'uk'),
+      'Не вдалося завантажити налаштування.',
+    )
+    assert.equal(
+      localizeClientError(new Error('Request failed (429).'), 'fallback', 'uk'),
+      'Помилка запиту (429).',
+    )
   })
 })

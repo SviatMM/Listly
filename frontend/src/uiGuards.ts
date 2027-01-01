@@ -86,18 +86,37 @@ export function shouldRestoreCommandFocus(
   return !active.isConnected || Boolean(active.disabled)
 }
 
+export function localizeClientError(err: unknown, fallback: string, lang: InterfaceLanguage = 'en'): string {
+  const t = getMessages(lang).status
+  if (err instanceof TypeError) {
+    if (err.message === 'Request timed out.') return t.requestTimedOut
+    const statusMatch = /^Request failed \((\d+)\)\.$/.exec(err.message)
+    if (statusMatch) return t.requestFailedStatus(statusMatch[1])
+    return fallback
+  }
+  if (err instanceof Error) {
+    const msg = err.message.trim()
+    if (!msg || msg === 'Could not load settings.') return fallback
+    const statusMatch = /^Request failed \((\d+)\)\.$/.exec(msg)
+    if (statusMatch) return t.requestFailedStatus(statusMatch[1])
+    return msg
+  }
+  return fallback
+}
+
 export function formatRecoveryError(err: unknown, fallback: string, lang: InterfaceLanguage = 'en'): string {
   const t = getMessages(lang).status
   if (err instanceof TypeError) {
-    if (err.message === 'Request timed out.' || /^Request failed \(\d+\)\.$/.test(err.message)) {
-      return t.checkListBeforeRetry(err.message)
+    if (err.message === 'Request timed out.') {
+      return t.checkListBeforeRetry(t.requestTimedOut)
+    }
+    const statusMatch = /^Request failed \((\d+)\)\.$/.exec(err.message)
+    if (statusMatch) {
+      return t.checkListBeforeRetry(t.requestFailedStatus(statusMatch[1]))
     }
     return fallback
   }
-  if (err instanceof Error && err.message.trim().length > 0) {
-    return err.message.trim()
-  }
-  return fallback
+  return localizeClientError(err, fallback, lang)
 }
 
 export type PendingClarify = {

@@ -140,7 +140,7 @@ export function addDaysIso(isoDate: string, days: number): string {
 export function formatHeaderDate(todayIso: string, lang: InterfaceLanguage = 'en'): string {
   const parts = parseIsoDateParts(todayIso)
   if (!parts) return todayIso
-  return capitalize(FORMATTERS[lang].headerDate.format(buildUtcDate(parts.year, parts.month, parts.day)))
+  return capitalize(FORMATTERS[lang].headerDate.format(buildUtcDate(parts.year, parts.month, parts.day)), lang)
 }
 
 export function formatShortDate(isoDate: string, todayIso: string, lang: InterfaceLanguage = 'en'): string {
@@ -180,7 +180,7 @@ export function formatUpcomingHeading(isoDate: string, todayIso: string, lang: I
     return t.tomorrowHeading(dayLabel)
   }
 
-  return capitalize(sameYear ? fmt.fullDay.format(date) : fmt.fullDayYear.format(date))
+  return capitalize(sameYear ? fmt.fullDay.format(date) : fmt.fullDayYear.format(date), lang)
 }
 
 export function formatDisplayTime(dueTime: string, use24 = false): string {
