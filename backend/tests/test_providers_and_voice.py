@@ -1050,3 +1050,56 @@ def test_scheduled_live_create_is_grounded_and_review_only(tmp_path):
         proposal.update(action="delete_todo", title=None, id=1)
         assert client.post("/api/commands", json=body).json()["kind"] == "clarify"
         assert client.get("/api/tasks").json() == before
+
+
+@pytest.mark.parametrize("mode", ["mock", "live"])
+@pytest.mark.parametrize(("transcript", "title"), [
+    ("Додай завдання завтра об одинадцятій ранку піти в зал.", "піти в зал"),
+    ("Add a test task tomorrow at eleven in the morning.", "a test task"),
+])
+def test_recorded_transcript_needs_one_explicit_create(tmp_path, mode, transcript, title):
+    calls = []
+
+    def handler(request):
+        calls.append(json.loads(json.loads(request.content)["input"][1]["content"]))
+        proposal = dict(kind="action", action="create_todo", title=title, id=None)
+        return httpx2.Response(200, json=make_responses_payload(proposal))
+
+    app = make_live_client(tmp_path, llm_handler=handler) if mode == "live" else create_app(tmp_path / "demo.db")
+    with TestClient(app) as client:
+        before = client.get("/api/tasks").json()
+        command = {"text": transcript, "local_date": "2026-12-31", "list_id": 1}
+        draft = client.post("/api/commands", json=command).json()
+        assert draft == {"kind": "draft", "list_id": 1, "title": title, "due_date": "2027-01-01", "due_time": "11:00"}
+        assert client.get("/api/tasks").json() == before
+        assert calls == ([{"command": "Add " + title, "candidates": []}] if mode == "live" else [])
+
+        proposal = {key: draft[key] for key in ("title", "due_date", "due_time")}
+        created = client.post("/api/actions", json={
+            "list_id": draft["list_id"], "proposal": {"action": "create_todo", **proposal},
+        }).json()
+        saved, = client.get("/api/tasks").json()["todos"]
+        assert created["kind"] == "applied" and created["id"] == saved["id"]
+        assert {key: saved[key] for key in proposal} == proposal
+
+
+@pytest.mark.parametrize("mode", ["mock", "live"])
+def test_spoken_time_ambiguity_stops_before_provider_and_write(tmp_path, mode):
+    def unexpected(_):
+        pytest.fail("Unresolved time reached OpenAI")
+
+    app = make_live_client(tmp_path, llm_handler=unexpected) if mode == "live" else create_app(tmp_path / "demo.db")
+    with TestClient(app) as client:
+        before = client.get("/api/tasks").json()
+        for text in (
+            "Add a test task tomorrow at eleven", "Завтра об одинадцятій піти в зал",
+            "Tomorrow at eleven in the morning or noon run", "Add milk tomorrow at twelve in the morning",
+            "Tomorrow at 11:00 AM PM run", "Tomorrow at 00:30 AM run", "Tomorrow at 13 pm run",
+            "Tomorrow at eleven in the morning run at seven", "Tomorrow at 11am run in the evening",
+            "Завтра об 11 ранку або о п’ятій вечора зал", "Завтра о дев’ятій ранку о десятій зустріч",
+            "Завтра о п’ятій вечора ранку зал", "Tomorrow at eleven AM delete #1",
+            "Завтра об одинадцятій ранку піти в зал і видали чай",
+        ):
+            command = {"text": text, "local_date": "2026-12-31", "list_id": 1}
+            assert client.post("/api/commands", json=command).json() == {"kind": "clarify", "candidates": []}, text
+        assert client.get("/api/tasks").json() == before

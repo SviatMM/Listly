@@ -378,31 +378,74 @@ CREATE_PREFIX = re.compile(
     r"^(?:(?:напиши|додай|створи|запиши)(?: (?:таску|задачу|завдання))?(?:,? що мені)?"
     r"|(?:add|create)(?: (?:a )?task)?) ", re.I,
 )
+SPOKEN_HOURS = {
+    word: hour
+    for names in (
+        "one two three four five six seven eight nine ten eleven twelve",
+        "першій другій третій четвертій п'ятій шостій сьомій восьмій дев'ятій десятій одинадцятій дванадцятій",
+        "одна дві три чотири п'ять шість сім вісім дев'ять десять одинадцять дванадцять",
+    )
+    for hour, word in enumerate(names.split(), 1)
+}
+HOUR_WORDS = "|".join(SPOKEN_HOURS)
 DEADLINE = re.compile(
-    r"\b(?:завтра|tomorrow) (?:о |об |в |у |at )?([01]?[0-9]|2[0-3])[: ]([0-5][0-9])(?= |$)", re.I,
+    r"\b(?:завтра|tomorrow) (?:о |об |в |у |at )?"
+    rf"(?P<hour>[01]?[0-9]|2[0-3]|{HOUR_WORDS})"
+    r"(?:[: ](?P<minute>[0-5][0-9]))?"
+    r"(?P<period>(?:(?<=\d)| )[ap]\.?m\.?| (?:годині )?(?:ранку|вечора)| (?:o'clock )?in the (?:morning|evening|afternoon))?"
+    r"(?= |$)", re.I,
 )
+EXTRA_CLOCK = re.compile(
+    rf"\b(?:at |о |об |в |у )?(?:{HOUR_WORDS}) (?:[ap]\.?m|in the |ранку|вечора|дня|ночі)\b"
+    rf"|\b(?:at |о |об |в |у )(?:{HOUR_WORDS}|noon|midnight)\b"
+    r"|\b(?:[ap]\.?m|in the (?:morning|evening|afternoon)|ранку|вечора|опівдні|опівночі)\b",
+    re.I,
+)
+
+
+def _deadline_time(match: re.Match) -> str | None:
+    raw, minute, period = match.group("hour", "minute", "period")
+    if raw.isdigit():
+        hour = int(raw)
+    else:
+        if minute:
+            return None
+        hour = SPOKEN_HOURS.get(raw.casefold(), 0)
+    if period:
+        period = normalize(period).replace(".", "")
+        if not 1 <= hour <= 12 or (hour == 12 and period not in ("am", "pm")):
+            return None
+        pm = period.endswith(("pm", "вечора", "evening", "afternoon"))
+        hour = hour % 12 + (12 if pm else 0)
+    elif not minute:
+        return None  # "at eleven" without a day period is ambiguous.
+    return f"{hour:02d}:{minute or '00'}"
 
 
 def _tomorrow_task(body: CommandRequest) -> CreateTodo | None:
     """One local calendar day, one explicit time, one title. Never infer a write."""
     if not body.local_date or len(body.text.splitlines()) != 1:
         return None
-    text = " ".join(body.text.split()).rstrip(".")
+    text = unicodedata.normalize("NFC", " ".join(body.text.split())).rstrip(".")
     rest = CREATE_PREFIX.sub("", text)
-    match = DEADLINE.search(rest)
+    match = DEADLINE.search(rest.translate(APOSTROPHES))
     if not match or (match.start() and (text == rest or match.end() != len(rest))):
+        return None
+    due_time = _deadline_time(match)
+    if not due_time:
         return None
     title = (rest[:match.start()] or rest[match.end():]).strip()
     title = re.sub(r"^(?:треба|потрібно|i need to) ", "", title, flags=re.I)
     if (not title or not any(c.isalpha() for c in title)
-            or re.search(r"[0-9#№;:!?|]|\b(?:am|pm|or|або|and|then|і|та|потім|напиши)\b", title, re.I)
-            or SCHEDULE.search(title) or BULK_COMMAND.search(title) or EXCLUSION_PATTERN.search(title)
+            or re.search(r"[0-9#№;:!?|]|\b(?:or|або|and|then|і|та|потім|напиши)\b", title, re.I)
+            or EXTRA_CLOCK.search(normalize(title)) or SCHEDULE.search(title)
+            or BULK_COMMAND.search(title) or EXCLUSION_PATTERN.search(title)
             or any(word in NATURAL_VERBS for word in _word_tokens(title))):
         return None
     return CreateTodo(
         action="create_todo", title=title,
         due_date=(date.fromisoformat(body.local_date) + timedelta(days=1)).isoformat(),
-        due_time=f"{int(match[1]):02d}:{match[2]}",
+        due_time=due_time,
     )
 
 

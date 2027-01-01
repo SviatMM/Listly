@@ -228,6 +228,15 @@ def test_provider_error_boundary_and_unexpected_json_500(tmp_path):
     ("Додай чай завтра о 9:05", "чай", "09:05"),
     ("Tomorrow at 23:59 go to the gym", "go to the gym", "23:59"),
     ("Create a task call Mum tomorrow at 00:00", "call Mum", "00:00"),
+    ("Додай зал завтра об 11 ранку", "зал", "11:00"),
+    ("Завтра о п’ятій вечора тренування", "тренування", "17:00"),
+    ("Завтра о девʼятій годині ранку прогулянка", "прогулянка", "09:00"),
+    ("Tomorrow at 11:00 PM run", "run", "23:00"),
+    ("Add one apple tomorrow at eleven AM", "one apple", "11:00"),
+    ("Add milk tomorrow at twelve a.m.", "milk", "00:00"),
+    ("Add milk tomorrow at 12pm", "milk", "12:00"),
+    ("Add milk tomorrow at 4:35 p.m.", "milk", "16:35"),
+    ("Tomorrow at seven in the evening run", "run", "19:00"),
 ])
 def test_scheduled_draft_uses_browser_day_without_writing(api, text, title, time):
     before = snapshot(api)
@@ -242,7 +251,7 @@ def test_invalid_or_ambiguous_schedule_never_executes(api):
     command(api, "Add Tea")
     before = snapshot(api)
     for text in ("Tomorrow at 24:00 run", "Add milk tomorrow", "Add milk tomorrow at 11:00 or 12:00",
-                 "Delete Tea tomorrow at 11:00", "Tomorrow at 11:00 delete #1", "Tomorrow at 11:00 PM run",
+                 "Delete Tea tomorrow at 11:00", "Tomorrow at 11:00 delete #1", "Tomorrow at 13:00 PM run",
                  "Додай чай завтра в 12 60", "Завтра о 12:00 видали все", "Завтра о 11:00 зал і видали чай",
                  "Завтра о 11:00 зал завтра", "не додай чай завтра о 10:00", "Add milk tomorrow 11:00; add tea"):
         body = {"list_id": 1, "text": text, "local_date": "2026-12-31"}
