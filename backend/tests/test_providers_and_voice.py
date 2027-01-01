@@ -163,7 +163,8 @@ def test_live_mode_without_credentials_fails_cleanly_while_manual_crud_still_wor
         assert len(client.get("/api/tasks").json()["todos"]) == 1
 
 
-def test_openai_command_provider_contract_natural_ua_en_and_minimal_context(tmp_path):
+@pytest.mark.parametrize("model", ["gpt-6-luna", "gpt-6.1-terra", "gpt-6.2-sol", "gpt-6.3-astra"])
+def test_openai_command_provider_contract_natural_ua_en_and_minimal_context(tmp_path, model):
     seen_requests: list[dict] = []
 
     def handler(request: httpx2.Request) -> httpx2.Response:
@@ -171,7 +172,7 @@ def test_openai_command_provider_contract_natural_ua_en_and_minimal_context(tmp_
         assert request.headers["authorization"] == "Bearer sk-test-secret-do-not-leak"
         body = json.loads(request.content.decode("utf-8"))
         seen_requests.append(body)
-        assert body["model"] == "test-llm-model"
+        assert body["model"] == model
         assert body["text"]["format"]["type"] == "json_schema"
         assert body["text"]["format"]["strict"] is True
         assert body["text"]["format"]["schema"]["additionalProperties"] is False
@@ -186,7 +187,7 @@ def test_openai_command_provider_contract_natural_ua_en_and_minimal_context(tmp_
             proposal = {"kind": "action", "action": "delete_todo", "title": None, "id": 1}
         return httpx2.Response(200, json=make_responses_payload(proposal))
 
-    app = make_live_client(tmp_path, llm_handler=handler)
+    app = make_live_client(tmp_path, llm_handler=handler, model=model)
     with TestClient(app) as client:
         path = tmp_path / "live.db"
         with store.connection(path) as db:
@@ -375,6 +376,8 @@ def test_live_mode_blocks_bulk_compound_hallucination_injection_and_duplicates(t
     "status_code,body,expected_status,expected_code",
     [
         (429, {"error": {"message": "rate limit"}}, 429, "rate_limit"),
+        (403, {"error": {"message": "private provider detail"}}, 503, "unavailable"),
+        (404, {"error": {"message": "private provider detail"}}, 503, "unavailable"),
         (401, {"error": {"message": "invalid key sk-test-secret-do-not-leak"}}, 503, "unavailable"),
         (503, {"error": {"message": "overloaded"}}, 503, "unavailable"),
         (504, {"error": {"message": "gateway timeout"}}, 504, "timeout"),
@@ -398,6 +401,11 @@ def test_openai_command_provider_errors_sanitized_and_no_retries(
         res = client.post("/api/commands", json={"list_id": 1, "text": "Add Tea"})
         assert res.status_code == expected_status
         assert res.json()["code"] == expected_code
+        if status_code in (403, 404):
+            assert "project access" in res.json()["message"]
+            assert "private provider detail" not in res.text
+        if status_code == 429:
+            assert "quota" in res.json()["message"]
         assert "sk-test-secret-do-not-leak" not in res.text
         assert calls == 1
         assert client.get("/api/tasks").json()["todos"] == []

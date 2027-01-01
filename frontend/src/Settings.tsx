@@ -2,7 +2,8 @@ import { useRef, useState, type FormEvent, type ReactNode } from 'react'
 import type { ServerSettings, SettingsUpdate, SpeechLanguage, TaskList } from './api'
 import type { Preferences } from './preferences'
 import type { SettingsTab } from './TaskNavigation'
-import { buildSettingsPatch, validateSettingsDraft } from './settingsDraft'
+import { Icon } from './icons'
+import { buildSettingsPatch, modelChoice, validateSettingsDraft } from './settingsDraft'
 import './settings.css'
 
 type Props = {
@@ -83,22 +84,37 @@ function ModelSettings({ settings, voice, onSave }: {
   voice: boolean
   onSave: Props['onSave']
 }) {
-  const savedModel = (voice ? settings.stt_model : settings.model_name) ?? ''
-  const [model, setModel] = useState(savedModel)
+  const savedModel = voice ? settings.stt_model : settings.model_name
+  const { options, initial, legacy } = modelChoice(voice, savedModel)
+  const [model, setModel] = useState(initial)
   const [language, setLanguage] = useState(settings.speech_language)
   const [setup, setSetup] = useState(false)
   const [invalid, setInvalid] = useState('')
   const keyField = useRef<HTMLInputElement>(null)
   const setupButton = useRef<HTMLButtonElement>(null)
   const hasKey = settings.has_model_api_key || settings.has_stt_api_key
-  const modelInput = <input aria-label={voice ? 'Speech-to-text model' : 'Command model'}
-    placeholder={voice ? 'STT_MODEL' : 'MODEL_NAME'} autoComplete="off" spellCheck={false}
-    maxLength={128} value={model} onChange={event => setModel(event.target.value)} />
+  const modelSelect = (
+    <span className="model-select">
+      <select aria-label={voice ? 'Speech-to-text model' : 'Command model'} aria-describedby="model-help"
+        value={model} onChange={event => { setModel(event.target.value); setInvalid('') }}>
+        {legacy && <option disabled value={initial}>Legacy · {initial}</option>}
+        {options.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
+        <option value="">Not configured</option>
+      </select>
+      <Icon name="chevronDown" size={15} />
+    </span>
+  )
+  const help = legacy && model === initial
+    ? 'Saved model outside this list: ' + initial + '. Choose a supported model to save changes.'
+    : !model ? 'Save to clear the configured model.'
+    : model === 'gpt-6-luna' ? 'Recommended for lower cost. Access depends on your OpenAI project.'
+    : model === 'gpt-6.3-astra' ? 'Higher cost. Check model access and limits in your OpenAI project.'
+    : 'Access and usage limits depend on your OpenAI project.'
 
   function reset() {
     if (setup) setupButton.current?.focus()
     setSetup(false)
-    setModel(savedModel)
+    setModel(initial)
     setLanguage(settings.speech_language)
     setInvalid('')
   }
@@ -134,7 +150,7 @@ function ModelSettings({ settings, voice, onSave }: {
             <Row label="Microphone">System default</Row>
           </section>
           <section className="setting-panel">
-            <Row label="Speech-to-text model">{modelInput}</Row>
+            <Row label="Speech-to-text model">{modelSelect}</Row>
             <Row label="Spoken replies">Unavailable</Row>
           </section>
         </>
@@ -142,7 +158,7 @@ function ModelSettings({ settings, voice, onSave }: {
         <>
           <section className="setting-panel">
             <Row label="Provider">OpenAI</Row>
-            <Row label="Model">{modelInput}</Row>
+            <Row label="Model">{modelSelect}</Row>
             <Row label="API Key">
               {settings.has_model_api_key ? 'Saved on server' : hasKey ? 'STT key only' : 'Not set'}
               <button className="secondary-button" type="button" aria-expanded={setup} ref={setupButton}
@@ -176,6 +192,7 @@ function ModelSettings({ settings, voice, onSave }: {
           </div>
         </>
       )}
+      <p id="model-help">{help}{!savedModel && model && ' Save to apply.'}</p>
       {invalid && <p role="alert">{invalid}</p>}
       <div className="settings-actions">
         <button className="secondary-button" type="button" onClick={reset}>Reset</button>
@@ -185,7 +202,8 @@ function ModelSettings({ settings, voice, onSave }: {
   )
 }
 
-function readiness(hasKey: boolean, model: string | null) {
+function readiness(hasKey: boolean, model: string | null, voice = false) {
+  if (modelChoice(voice, model).legacy) return 'use a legacy model'
   if (!hasKey && !model) return 'key and model missing'
   if (!hasKey) return 'key missing'
   return model ? 'configured' : 'model missing'
@@ -228,7 +246,7 @@ export function Settings({ tab, settings, busy, loading, lists, defaultList, pre
       )}
       {settings && !loading && !demo && tab !== 'Appearance' && (
         <p>Live · Commands {readiness(settings.has_model_api_key, settings.model_name)} ·
-          Speech {readiness(settings.has_stt_api_key, settings.stt_model)}</p>
+          Speech {readiness(settings.has_stt_api_key, settings.stt_model, true)}</p>
       )}
       {!!settings?.env_overrides.length && <p>Server environment overrides apply again on restart: {settings.env_overrides.join(', ')}.</p>}
       {error && <p role="alert">{error} <button type="button" className="secondary-button" disabled={busy} onClick={onRetry}>Reload settings</button></p>}

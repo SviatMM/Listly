@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { afterEach, it } from 'node:test'
 import { readSettings, updateSettings, type ServerSettings } from '../src/api.ts'
-import { buildSettingsPatch, validateSettingsDraft } from '../src/settingsDraft.ts'
+import { buildSettingsPatch, modelChoice, validateSettingsDraft } from '../src/settingsDraft.ts'
 
 const originalFetch = globalThis.fetch
 afterEach(() => { globalThis.fetch = originalFetch })
@@ -22,7 +22,7 @@ const validSettings: ServerSettings = {
 it('validates settings drafts and omits blank api keys when building patches', () => {
   assert.equal(validateSettingsDraft({ apiKey: '', modelName: '', sttModel: '' }), null)
   assert.equal(
-    validateSettingsDraft({ apiKey: 'sk-dummy-123', modelName: 'model.v1', sttModel: 'stt-1' }),
+    validateSettingsDraft({ apiKey: 'sk-dummy-123', modelName: 'gpt-6-luna', sttModel: 'gpt-transcribe' }),
     null,
   )
   assert.match(
@@ -55,6 +55,21 @@ it('saves only the selected settings category, without changing Demo/Live or oth
     { speech_language: 'auto', stt_model: null })
   assert.deepEqual(buildSettingsPatch({ voice: false, model: ' ', apiKey: '' }),
     { model_name: null })
+})
+
+it('suggests current models only for unset settings, preserving legacy names until an explicit choice', () => {
+  const commands = modelChoice(false, null)
+  assert.equal(commands.initial, 'gpt-6-luna')
+  assert.deepEqual(commands.options.map(o => o.id), ['gpt-6-luna', 'gpt-6.1-terra', 'gpt-6.2-sol', 'gpt-6.3-astra'])
+  assert.equal(modelChoice(false, 'gpt-6.2-sol').initial, 'gpt-6.2-sol')
+  assert.equal(modelChoice(true, null).initial, 'gpt-transcribe')
+  for (const [voice, id] of [[true, 'whisper-1'], [true, 'gpt-4o-transcribe'], [false, 'older-model']] as const) {
+    const choice = modelChoice(voice, id)
+    assert.equal(choice.initial, id)
+    assert.equal(choice.legacy, true)
+    assert.ok(!choice.options.some(option => option.id === id))
+    assert.ok(validateSettingsDraft({ apiKey: '', modelName: voice ? '' : id, sttModel: voice ? id : '' }))
+  }
 })
 
 it('reads and updates local server settings with no-store cache and rejects leaked secret fields', async () => {

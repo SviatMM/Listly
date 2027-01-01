@@ -1,6 +1,20 @@
 import type { SettingsUpdate, SpeechLanguage } from './api'
 
-const MODEL_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/
+export const commandModels = [
+  { id: 'gpt-6-luna', label: 'GPT-6 Luna' },
+  { id: 'gpt-6.1-terra', label: 'GPT-6.1 Terra' },
+  { id: 'gpt-6.2-sol', label: 'GPT-6.2 Sol' },
+  { id: 'gpt-6.3-astra', label: 'GPT-6.3 Astra' },
+]
+export const speechModels = [{ id: 'gpt-transcribe', label: 'GPT-Transcribe' }]
+
+export function modelChoice(voice: boolean, saved: string | null) {
+  const options = voice ? speechModels : commandModels
+  const initial = saved ?? options[0].id
+  const legacy = !!saved && !options.some(option => option.id === saved)
+  return { options, initial, legacy }
+}
+
 const PRINTABLE_ASCII_PATTERN = /^[\x21-\x7e]{1,256}$/
 
 export type SettingsDraft = {
@@ -15,12 +29,12 @@ export function validateSettingsDraft(draft: SettingsDraft): string | null {
     return 'API key must use printable ASCII characters without spaces.'
   }
   const model = draft.modelName.trim()
-  if (model && !MODEL_ID_PATTERN.test(model)) {
-    return 'Command model ID contains unsupported characters.'
+  if (model && !commandModels.some(option => option.id === model)) {
+    return 'Choose a command model from the list.'
   }
   const stt = draft.sttModel.trim()
-  if (stt && !MODEL_ID_PATTERN.test(stt)) {
-    return 'Speech-to-text model ID contains unsupported characters.'
+  if (stt && !speechModels.some(option => option.id === stt)) {
+    return 'Choose a speech-to-text model from the list.'
   }
   return null
 }

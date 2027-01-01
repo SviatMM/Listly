@@ -83,8 +83,13 @@ COMMAND_SYSTEM_PROMPT = (
 
 def _map_http_error(status: int, service_label: str, unavailable_code: str = "unavailable") -> ProviderError:
     if status == 429:
-        return ProviderRateLimitError(f"{service_label} rate limit reached. Wait and try again.")
-    if status in (401, 403):
+        return ProviderRateLimitError(f"{service_label} rate or usage limit reached. Check quota or try later.")
+    if status in (403, 404):
+        return ProviderUnavailableError(
+            f"{service_label} model unavailable. Check project access or choose another model in Settings.",
+            code=unavailable_code,
+        )
+    if status == 401:
         return ProviderUnavailableError(
             f"{service_label} credentials were rejected on the server.",
             code=unavailable_code,
@@ -277,7 +282,9 @@ class OpenAITranscriber:
             "response_format": "json",
         }
         if language:
-            form_data["language"] = language
+            # OpenAI encodes the array as repeated languages[] parts for file transcription.
+            field = "languages[]" if self.model == "gpt-transcribe" else "language"
+            form_data[field] = language
 
         timeout = httpx2.Timeout(self.timeout_seconds, connect=min(3.0, self.timeout_seconds))
         try:

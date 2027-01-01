@@ -268,3 +268,37 @@ def test_env_file_roundtrip_special_chars_no_backslash_growth_and_env_overrides(
         assert r_err.status_code == 422 and r_err.headers.get("cache-control") == "no-store"
         r_403 = c2.get("/api/settings", headers={"Origin": "https://evil.example"})
         assert r_403.status_code == 403 and r_403.headers.get("cache-control") == "no-store"
+
+
+@pytest.mark.parametrize(
+    "saved,upload,expected",
+    [("auto", None, None), ("uk", None, "uk"), ("en", None, "en"), ("uk", "en-US", "en"), ("auto", "uk-UA", "uk")],
+)
+def test_file_transcription_language_array_and_response(tmp_path, saved, upload, expected):
+    requests = []
+
+    def transcribe(request):
+        requests.append(request.content)
+        return httpx2.Response(200, json={
+            "text": "  Додай   чай ",
+            "languages": [{"code": expected}] if expected else [],
+            "usage": {"type": "tokens", "total_tokens": 10},
+        })
+
+    app = create_app(
+        tmp_path / "voice.db",
+        settings=Settings(action_mode="live", speech_language=saved),
+        transcriber=OpenAITranscriber("dummy", "gpt-transcribe", transport=httpx2.MockTransport(transcribe)),
+    )
+    with TestClient(app) as client:
+        res = client.post("/api/transcribe", files={"audio": ("a.wav", make_pcm_wav(), "audio/wav")},
+                          data={"language": upload} if upload else {})
+        assert res.json() == {"text": "Додай чай"}
+        assert client.get("/api/tasks").json()["todos"] == []
+    raw, = requests
+    assert b'name="model"\r\n\r\ngpt-transcribe\r\n' in raw
+    assert b'name="response_format"\r\n\r\njson\r\n' in raw
+    assert b'name="language"' not in raw and b'name="languages"' not in raw
+    assert raw.count(b'name="languages[]"') == int(expected is not None)
+    if expected:
+        assert b'name="languages[]"\r\n\r\n' + expected.encode() + b'\r\n' in raw
