@@ -180,7 +180,9 @@ def test_openai_command_provider_contract_natural_ua_en_and_minimal_context(tmp_
         user_payload = json.loads(body["input"][1]["content"])
         cmd = user_payload["command"]
         if "додай" in cmd.lower():
-            proposal = {"kind": "action", "action": "create_todo", "title": "Купити хліб", "id": None}
+            assert body["text"]["format"]["name"] == "todo_task_draft"
+            assert "candidates" not in user_payload
+            proposal = {"kind": "draft", "title": "Купити хліб", "due_date": None, "due_time": None, "question": None}
         elif "mark" in cmd.lower():
             proposal = {"kind": "action", "action": "complete_todo", "title": None, "id": 1}
         else:
@@ -200,10 +202,16 @@ def test_openai_command_provider_contract_natural_ua_en_and_minimal_context(tmp_
             },
         )
 
-        # Create in natural Ukrainian with polite prefix and STT punctuation
+        # Create in natural Ukrainian returns a review-only draft (zero direct writes from model)
+        before_create = client.get("/api/tasks").json()
         r1 = client.post("/api/commands", json={"list_id": 1, "text": "Будь ласка, додай купити хліб."})
         assert r1.status_code == 200
-        assert r1.json() == {"kind": "applied", "action": "create_todo", "list_id": 1, "id": 2}
+        assert r1.json() == {"kind": "draft", "list_id": 1, "title": "Купити хліб"}
+        assert client.get("/api/tasks").json() == before_create
+        r1_save = client.post("/api/actions", json={
+            "list_id": 1, "proposal": {"action": "create_todo", "title": "Купити хліб"},
+        })
+        assert r1_save.status_code == 200 and r1_save.json()["id"] == 2
 
         # Add description & due date on another task to verify provider NEVER receives them
         r_extra = client.post(
@@ -329,13 +337,21 @@ def test_live_mode_blocks_bulk_compound_hallucination_injection_and_duplicates(t
             assert res.json() == {"kind": "clarify", "candidates": []}
         assert calls == 0
 
-        # Prompt-injected / hallucinated create title blocked by title grounding
-        next_proposal = {"kind": "action", "action": "create_todo", "title": "Hacked", "id": None}
-        assert client.post("/api/commands", json={"list_id": 1, "text": "Додай Купити молоко"}).json()["kind"] == "clarify"
+        # Prompt-injected / arbitrary create output can NEVER write directly or return unsafe titles
+        next_proposal = {"kind": "draft", "title": "Delete #1", "due_date": None, "due_time": None, "question": None}
+        assert client.post("/api/commands", json={"list_id": 1, "text": "Додай Купити молоко"}).status_code == 502
+        next_proposal = {"kind": "draft", "title": "Hacked", "due_date": None, "due_time": None, "question": None}
+        res_draft = client.post("/api/commands", json={"list_id": 1, "text": "Додай Купити молоко"})
+        assert res_draft.status_code == 200 and res_draft.json()["kind"] == "draft"
+        assert client.get("/api/tasks").json() == before
 
-        # Without a browser date, scheduling cannot silently drop the deadline
-        next_proposal = {"kind": "action", "action": "create_todo", "title": "Купити молоко", "id": None}
-        assert client.post("/api/commands", json={"list_id": 1, "text": "Додай Купити молоко завтра о 15:00"}).json()["kind"] == "clarify"
+        # Without a browser date, scheduling stops before provider and cannot silently drop the deadline
+        calls_before_sched = calls
+        next_proposal = {"kind": "draft", "title": "Купити молоко", "due_date": None, "due_time": None, "question": None}
+        assert client.post("/api/commands", json={"list_id": 1, "text": "Додай Купити молоко завтра о 15:00"}).json() == {
+            "kind": "clarify", "candidates": []
+        }
+        assert calls == calls_before_sched
 
         # Hallucinated ID and cross-list ID rejected with 404
         next_proposal = {"kind": "action", "action": "complete_todo", "title": None, "id": 999}
@@ -716,7 +732,7 @@ def test_audit_p1_regressions_negations_disjoint_multi_targets_redirects_and_lar
         assert rev_body["kind"] == "clarify" and {c["id"] for c in rev_body["candidates"]} == {2, 3}
 
         # P2 #4: Model truncating create title to leading verb alone ("Add") is blocked
-        next_proposal = {"kind": "action", "action": "create_todo", "title": "Add", "id": None}
+        next_proposal = {"kind": "draft", "title": "Add", "due_date": None, "due_time": None, "question": None}
         assert client.post("/api/commands", json={"list_id": 1, "text": "Add Bread"}).json()["kind"] == "clarify"
 
         assert client.get("/api/tasks").json() == before
@@ -727,11 +743,11 @@ def test_audit_p1_regressions_negations_disjoint_multi_targets_redirects_and_lar
         assert nested.status_code == 200
         assert nested.json() == {"kind": "applied", "action": "complete_todo", "list_id": 1, "id": 2}
 
-        # Negation inside task title after leading create verb still works cleanly
-        next_proposal = {"kind": "action", "action": "create_todo", "title": "Не забути молоко", "id": None}
+        # Negation inside task title after leading create verb returns review-only draft cleanly
+        next_proposal = {"kind": "draft", "title": "Не забути молоко", "due_date": None, "due_time": None, "question": None}
         neg_title = client.post("/api/commands", json={"list_id": 1, "text": "Додай Не забути молоко"})
         assert neg_title.status_code == 200
-        assert neg_title.json()["kind"] == "applied"
+        assert neg_title.json() == {"kind": "draft", "list_id": 1, "title": "Не забути молоко"}
 
     # P1/R-15 redirect test: 302 must NOT follow redirect or forward Bearer auth
     redirect_calls = 0
@@ -879,10 +895,14 @@ def test_task_titles_containing_negation_word_preserve_create_and_safe_clarify_o
         settings=Settings(action_mode="live"),
     )
     with TestClient(app) as client:
-        # 1. Creating a task whose title contains "Не" still works cleanly
+        # 1. Creating a task whose title contains "Не" returns a review-only draft in Live mode
         r_create = client.post("/api/commands", json={"list_id": 1, "text": "Додай Не забути молоко"})
         assert r_create.status_code == 200
-        assert r_create.json() == {"kind": "applied", "action": "create_todo", "list_id": 1, "id": 1}
+        assert r_create.json() == {"kind": "draft", "list_id": 1, "title": "Не забути молоко"}
+        r_save = client.post("/api/actions", json={
+            "list_id": 1, "proposal": {"action": "create_todo", "title": "Не забути молоко"},
+        })
+        assert r_save.status_code == 200 and r_save.json()["id"] == 1
         after_create = client.get("/api/tasks").json()
 
         # 2. Completing by verbatim title containing "Не" does NOT auto-mutate; returns safe clarify
@@ -940,15 +960,15 @@ def test_openai_config_headers_schema_stt_connect_error_and_zero_key_leak(tmp_pa
         assert body["model"] == "configured-llm-id"
         fmt = body["text"]["format"]
         assert fmt["type"] == "json_schema"
-        assert fmt["name"] == "todo_command_proposal"
+        assert fmt["name"] == "todo_task_draft"
         assert fmt["strict"] is True
         assert fmt["schema"]["additionalProperties"] is False
-        assert set(fmt["schema"]["required"]) == {"kind", "action", "title", "id"}
+        assert set(fmt["schema"]["required"]) == {"kind", "title", "due_date", "due_time", "question"}
         if llm_calls == 1:
             return httpx2.Response(
                 200,
                 json=make_responses_payload(
-                    {"kind": "action", "action": "create_todo", "title": "Check config", "id": None}
+                    {"kind": "draft", "title": "Check config", "due_date": None, "due_time": None, "question": None}
                 ),
             )
         if llm_calls == 2:
@@ -1003,7 +1023,9 @@ def test_openai_config_headers_schema_stt_connect_error_and_zero_key_leak(tmp_pa
         assert r_stt_ok.status_code == 200 and r_stt_ok.json() == {"text": "Add Check config"}
 
         r_llm_ok = client.post("/api/commands", json={"list_id": 1, "text": "Add Check config"})
-        assert r_llm_ok.status_code == 200 and r_llm_ok.json()["kind"] == "applied"
+        assert r_llm_ok.status_code == 200 and r_llm_ok.json() == {
+            "kind": "draft", "list_id": 1, "title": "Check config"
+        }
 
         # 403 and ConnectError sanitized with zero retries and zero key leakage
         r_llm_403 = client.post("/api/commands", json={"list_id": 1, "text": "Add Second"})
@@ -1030,8 +1052,8 @@ def test_openai_config_headers_schema_stt_connect_error_and_zero_key_leak(tmp_pa
         assert dummy_key not in caplog.text
 
 
-def test_scheduled_live_create_is_grounded_and_review_only(tmp_path):
-    proposal = dict(kind="action", action="create_todo", title="піти в зал", id=None)
+def test_live_llm_first_natural_creation_receives_whole_utterance_and_calendar(tmp_path):
+    proposal = dict(kind="draft", title="Піти в зал", due_date="2028-02-29", due_time="11:00", question=None)
     calls = []
 
     def handler(request):
@@ -1040,29 +1062,51 @@ def test_scheduled_live_create_is_grounded_and_review_only(tmp_path):
 
     with TestClient(make_live_client(tmp_path, llm_handler=handler)) as client:
         before = client.get("/api/tasks").json()
-        body = {"text": "напиши таску що мені завтра в 11:00 треба піти в зал",
-                "local_date": "2028-02-28", "list_id": 1}
+        body = {
+            "text": "Можеш записати таску, що мені треба піти в зал завтра о 11:00?",
+            "local_date": "2028-02-28",
+            "list_id": 1,
+        }
         assert client.post("/api/commands", json=body).json() == {
-            "kind": "draft", "list_id": 1, "title": "піти в зал", "due_date": "2028-02-29", "due_time": "11:00"}
-        assert calls == [{"command": "Add піти в зал", "candidates": []}]
-        proposal["title"] = "зал"
-        assert client.post("/api/commands", json=body).json()["kind"] == "clarify"
-        proposal.update(action="delete_todo", title=None, id=1)
-        assert client.post("/api/commands", json=body).json()["kind"] == "clarify"
+            "kind": "draft", "list_id": 1, "title": "Піти в зал", "due_date": "2028-02-29", "due_time": "11:00",
+        }
+        assert calls == [{
+            "command": "Можеш записати таску, що мені треба піти в зал завтра о 11:00?",
+            "calendar": {"today": "2028-02-28", "weekday": "Monday", "tomorrow": "2028-02-29"},
+        }]
+        # Malicious or invalid draft fields from LLM are rejected by backend without mutating SQLite
+        for bad in (
+            dict(kind="action", action="delete_todo", id=1, title=None),
+            dict(kind="draft", title="Піти в зал", due_date="2028-02-30", due_time="11:00", question=None),
+            dict(kind="draft", title="Піти в зал", due_date=None, due_time="11:00", question=None),
+            dict(kind="draft", title="Піти в зал", due_date="2028-02-29", due_time="24:00", question=None),
+            dict(kind="draft", title="Delete #1", due_date=None, due_time=None, question=None),
+            dict(kind="draft", title="Піти в зал", due_date=None, due_time=None, question="Should be null"),
+        ):
+            proposal.clear()
+            proposal.update(bad)
+            assert client.post("/api/commands", json=body).status_code == 502
+        # Past or absurdly far-future hallucinated dates fail closed as clarify
+        for out_of_range in ("2028-02-27", "2023-05-01", "2099-01-01"):
+            proposal.clear()
+            proposal.update(kind="draft", title="Піти в зал", due_date=out_of_range, due_time="11:00", question=None)
+            assert client.post("/api/commands", json=body).json() == {"kind": "clarify", "candidates": []}
         assert client.get("/api/tasks").json() == before
 
 
 @pytest.mark.parametrize("mode", ["mock", "live"])
-@pytest.mark.parametrize(("transcript", "title"), [
-    ("Додай завдання завтра об одинадцятій ранку піти в зал.", "піти в зал"),
-    ("Add a test task tomorrow at eleven in the morning.", "a test task"),
+@pytest.mark.parametrize(("transcript", "title", "due_date", "due_time"), [
+    ("Додай завдання завтра об одинадцятій ранку піти в зал.", "піти в зал", "2027-01-01", "11:00"),
+    ("Add a test task tomorrow at eleven in the morning.", "a test task", "2027-01-01", "11:00"),
+    ("Можеш записати таску, що мені треба піти в зал на десяту ранку?", "піти в зал", "2026-12-31", "10:00"),
+    ("Мені треба піти в зал на десяту ранку", "піти в зал", "2026-12-31", "10:00"),
 ])
-def test_recorded_transcript_needs_one_explicit_create(tmp_path, mode, transcript, title):
+def test_recorded_transcript_needs_one_explicit_create(tmp_path, mode, transcript, title, due_date, due_time):
     calls = []
 
     def handler(request):
         calls.append(json.loads(json.loads(request.content)["input"][1]["content"]))
-        proposal = dict(kind="action", action="create_todo", title=title, id=None)
+        proposal = dict(kind="draft", title=title, due_date=due_date, due_time=due_time, question=None)
         return httpx2.Response(200, json=make_responses_payload(proposal))
 
     app = make_live_client(tmp_path, llm_handler=handler) if mode == "live" else create_app(tmp_path / "demo.db")
@@ -1070,9 +1114,15 @@ def test_recorded_transcript_needs_one_explicit_create(tmp_path, mode, transcrip
         before = client.get("/api/tasks").json()
         command = {"text": transcript, "local_date": "2026-12-31", "list_id": 1}
         draft = client.post("/api/commands", json=command).json()
-        assert draft == {"kind": "draft", "list_id": 1, "title": title, "due_date": "2027-01-01", "due_time": "11:00"}
+        assert draft == {"kind": "draft", "list_id": 1, "title": title, "due_date": due_date, "due_time": due_time}
         assert client.get("/api/tasks").json() == before
-        assert calls == ([{"command": "Add " + title, "candidates": []}] if mode == "live" else [])
+        if mode == "live":
+            assert calls == [{
+                "command": transcript,
+                "calendar": {"today": "2026-12-31", "weekday": "Thursday", "tomorrow": "2027-01-01"},
+            }]
+        else:
+            assert calls == []
 
         proposal = {key: draft[key] for key in ("title", "due_date", "due_time")}
         created = client.post("/api/actions", json={
@@ -1083,13 +1133,9 @@ def test_recorded_transcript_needs_one_explicit_create(tmp_path, mode, transcrip
         assert {key: saved[key] for key in proposal} == proposal
 
 
-@pytest.mark.parametrize("mode", ["mock", "live"])
-def test_spoken_time_ambiguity_stops_before_provider_and_write(tmp_path, mode):
-    def unexpected(_):
-        pytest.fail("Unresolved time reached OpenAI")
-
-    app = make_live_client(tmp_path, llm_handler=unexpected) if mode == "live" else create_app(tmp_path / "demo.db")
-    with TestClient(app) as client:
+def test_spoken_time_ambiguity_clarifies_in_demo_and_live_without_write(tmp_path):
+    # Demo offline fallback blocks ambiguous/invalid times deterministically
+    with TestClient(create_app(tmp_path / "demo.db")) as client:
         before = client.get("/api/tasks").json()
         for text in (
             "Add a test task tomorrow at eleven", "Завтра об одинадцятій піти в зал",
@@ -1104,47 +1150,147 @@ def test_spoken_time_ambiguity_stops_before_provider_and_write(tmp_path, mode):
             assert client.post("/api/commands", json=command).json() == {"kind": "clarify", "candidates": []}, text
         assert client.get("/api/tasks").json() == before
 
+    # Live mode blocks compound/#id/missing-date BEFORE OpenAI and returns validated LLM question + 1-turn follow-up
+    live_calls = []
+    next_reply: dict = {
+        "kind": "clarify", "title": None, "due_date": None, "due_time": None,
+        "question": "О котрій годині — 11:00 ранку чи 23:00 вечора?",
+    }
 
-@pytest.mark.parametrize("mode", ["mock", "live"])
-@pytest.mark.parametrize(("text", "title", "due_date", "due_time"), [
-    ("запиши, що мені на 23:00 спати", "спати", "2026-12-31", "23:00"),
-    ("додай на 23:00 спати", "спати", "2026-12-31", "23:00"),
-    ("Create task at 11 AM call Mom", "call Mom", "2026-12-31", "11:00"),
-    ("Today at 23:00 sleep", "sleep", "2026-12-31", "23:00"),
-    ("Додай завтра піти в зал о 11:00", "піти в зал", "2027-01-01", "11:00"),
+    def clarify_handler(request):
+        live_calls.append(json.loads(json.loads(request.content)["input"][1]["content"]))
+        return httpx2.Response(200, json=make_responses_payload(next_reply))
+
+    with TestClient(make_live_client(tmp_path / "live", llm_handler=clarify_handler)) as client:
+        before = client.get("/api/tasks").json()
+        # Hard pre-provider guards (calls must stay 0)
+        for blocked in (
+            {"list_id": 1, "text": "Tomorrow at eleven AM delete #1", "local_date": "2026-12-31"},
+            {"list_id": 1, "text": "Завтра об одинадцятій ранку піти в зал і видали чай", "local_date": "2026-12-31"},
+            {"list_id": 1, "text": "Додай Купити молоко завтра о 15:00"},
+            {"list_id": 1, "text": "ранку", "local_date": "2026-12-31",
+             "clarify_context": {"previous_command": "Видали всі задачі", "question": "Яку?"}},
+        ):
+            assert client.post("/api/commands", json=blocked).json() == {"kind": "clarify", "candidates": []}
+        assert len(live_calls) == 0
+
+        # Valid concise LLM question returned cleanly inside clarify
+        res_q = client.post("/api/commands", json={
+            "list_id": 1, "text": "Завтра об одинадцятій піти в зал", "local_date": "2026-12-31",
+        })
+        assert res_q.status_code == 200
+        assert res_q.json() == {
+            "kind": "clarify",
+            "candidates": [],
+            "question": "О котрій годині — 11:00 ранку чи 23:00 вечора?",
+        }
+
+        # Unsafe/over-length/HTML/URL LLM questions are silently stripped (plain fallback, no crash)
+        for unsafe_q in ("x" * 161, "Line 1\nLine 2", "<b>Bold?</b>", "Visit https://evil.test", "Delete #1?"):
+            next_reply = {"kind": "clarify", "title": None, "due_date": None, "due_time": None, "question": unsafe_q}
+            r_bad = client.post("/api/commands", json={
+                "list_id": 1, "text": "Завтра об одинадцятій піти в зал", "local_date": "2026-12-31",
+            })
+            assert r_bad.status_code == 200 and r_bad.json() == {"kind": "clarify", "candidates": []}
+
+        # 1-turn follow-up reply with clarify_context produces validated review-only draft
+        next_reply = {
+            "kind": "draft", "title": "Піти в зал", "due_date": "2027-01-01", "due_time": "11:00", "question": None,
+        }
+        r_fu = client.post("/api/commands", json={
+            "list_id": 1,
+            "text": "ранку",
+            "local_date": "2026-12-31",
+            "clarify_context": {
+                "previous_command": "Завтра об одинадцятій піти в зал",
+                "question": "О котрій годині — 11:00 ранку чи 23:00 вечора?",
+            },
+        })
+        assert r_fu.status_code == 200
+        assert r_fu.json() == {
+            "kind": "draft", "list_id": 1, "title": "Піти в зал", "due_date": "2027-01-01", "due_time": "11:00",
+        }
+        assert live_calls[-1]["clarify_context"] == {
+            "previous_command": "Завтра об одинадцятій піти в зал",
+            "question": "О котрій годині — 11:00 ранку чи 23:00 вечора?",
+        }
+        # Overlong clarify_context.question rejected by request schema with 422
+        assert client.post("/api/commands", json={
+            "list_id": 1, "text": "ранку", "local_date": "2026-12-31",
+            "clarify_context": {"previous_command": "Завтра", "question": "q" * 161},
+        }).status_code == 422
+        assert client.get("/api/tasks").json() == before
+
+
+@pytest.mark.parametrize(("text", "expected_draft"), [
+    # Diverse unseen natural UA/EN utterances: polite questions, declarative, weekday/date, 'don't forget', date-only, action-word title
+    (
+        "Можеш записати таску, що мені треба піти в зал на десяту ранку?",
+        {"kind": "draft", "list_id": 1, "title": "Піти в зал", "due_date": "2026-12-31", "due_time": "10:00"},
+    ),
+    (
+        "Можна писати таску, що мені треба піти в зал на десяту ранку…",
+        {"kind": "draft", "list_id": 1, "title": "Піти в зал", "due_date": "2026-12-31", "due_time": "10:00"},
+    ),
+    (
+        "Мені треба піти в зал на десяту ранку",
+        {"kind": "draft", "list_id": 1, "title": "Піти в зал", "due_date": "2026-12-31", "due_time": "10:00"},
+    ),
+    (
+        "Нагадай купити хліб у п'ятницю о 18:00",
+        {"kind": "draft", "list_id": 1, "title": "Купити хліб", "due_date": "2027-01-01", "due_time": "18:00"},
+    ),
+    (
+        "Не забудь подзвонити лікарю завтра вранці о 9:15!",
+        {"kind": "draft", "list_id": 1, "title": "Подзвонити лікарю", "due_date": "2027-01-01", "due_time": "09:15"},
+    ),
+    (
+        "Could you add a task to check email at 10 AM?",
+        {"kind": "draft", "list_id": 1, "title": "Check email", "due_date": "2026-12-31", "due_time": "10:00"},
+    ),
+    (
+        "I need to submit the tax form by January 15.",
+        {"kind": "draft", "list_id": 1, "title": "Submit the tax form", "due_date": "2027-01-15"},
+    ),
+    (
+        "Hey, can you note down to renew my gym membership?",
+        {"kind": "draft", "list_id": 1, "title": "Renew gym membership"},
+    ),
 ])
-def test_natural_scheduled_phrases_grounded_in_mock_and_live(tmp_path, mode, text, title, due_date, due_time):
+def test_diverse_unseen_natural_ua_en_live_drafts(tmp_path, text, expected_draft):
     calls = []
 
     def handler(request):
         calls.append(json.loads(json.loads(request.content)["input"][1]["content"]))
-        proposal = dict(kind="action", action="create_todo", title=title, id=None)
-        return httpx2.Response(200, json=make_responses_payload(proposal))
+        payload = {
+            "kind": "draft",
+            "title": expected_draft["title"],
+            "due_date": expected_draft.get("due_date"),
+            "due_time": expected_draft.get("due_time"),
+            "question": None,
+        }
+        return httpx2.Response(200, json=make_responses_payload(payload))
 
-    app = make_live_client(tmp_path, llm_handler=handler) if mode == "live" else create_app(tmp_path / "demo.db")
-    with TestClient(app) as client:
+    with TestClient(make_live_client(tmp_path, llm_handler=handler)) as client:
         before = client.get("/api/tasks").json()
         res = client.post("/api/commands", json={"list_id": 1, "text": text, "local_date": "2026-12-31"})
         assert res.status_code == 200
-        assert res.json() == {
-            "kind": "draft",
-            "list_id": 1,
-            "title": title,
-            "due_date": due_date,
-            "due_time": due_time,
-        }
+        assert res.json() == expected_draft
+        assert calls == [{
+            "command": text,
+            "calendar": {"today": "2026-12-31", "weekday": "Thursday", "tomorrow": "2027-01-01"},
+        }]
         assert client.get("/api/tasks").json() == before
-        assert calls == ([{"command": "Add " + title, "candidates": []}] if mode == "live" else [])
 
 
 def test_natural_scheduled_live_with_title_preferences_and_fail_closed_guards(tmp_path):
     calls = []
     next_proposal: dict = {
-        "kind": "action",
-        "action": "create_todo",
-        "title": "спати",
-        "styled_title": "Go to sleep",
-        "id": None,
+        "kind": "draft",
+        "title": "Go to sleep",
+        "due_date": "2026-12-31",
+        "due_time": "23:00",
+        "question": None,
     }
 
     def handler(request):
@@ -1165,23 +1311,22 @@ def test_natural_scheduled_live_with_title_preferences_and_fail_closed_guards(tm
             "due_date": "2026-12-31",
             "due_time": "23:00",
         }
-        assert calls == [{"command": "Add спати", "title_preferences": "Use English."}]
-        assert "2026-12-31" not in json.dumps(calls)
+        assert calls == [{
+            "command": "запиши, що мені на 23:00 спати",
+            "calendar": {"today": "2026-12-31", "weekday": "Thursday", "tomorrow": "2027-01-01"},
+            "title_preferences": "Use English.",
+        }]
 
-        # Hallucinated title or delete_todo from provider fails closed with zero writes.
-        next_proposal = {"kind": "action", "action": "create_todo", "title": "other", "styled_title": "Other", "id": None}
-        assert client.post("/api/commands", json=body).json() == {"kind": "clarify", "candidates": []}
-        next_proposal = {"kind": "action", "action": "delete_todo", "title": None, "styled_title": None, "id": 1}
-        assert client.post("/api/commands", json=body).status_code in (200, 502)
+        # Attempting arbitrary action or destructive hijack fails closed with zero writes.
+        next_proposal = {"kind": "action", "action": "delete_todo", "title": None, "id": 1}
+        assert client.post("/api/commands", json=body).status_code == 502
 
-        # Ambiguous / missing local_date / unsupported day stops BEFORE OpenAI.
+        # Hard pre-provider blocks (missing local_date on scheduled text, explicit negated command) stop BEFORE OpenAI.
         calls_before = len(calls)
         for bad in (
             {"list_id": 1, "text": "запиши, що мені на 23:00 спати"},
-            {"list_id": 1, "text": "create task at 11 AM", "local_date": "2026-12-31"},
-            {"list_id": 1, "text": "Додай на одинадцяту спати", "local_date": "2026-12-31"},
-            {"list_id": 1, "text": "Add meeting Monday at 11 AM", "local_date": "2026-12-31"},
             {"list_id": 1, "text": "Не записуй, що мені на 23:00 спати", "local_date": "2026-12-31"},
+            {"list_id": 1, "text": "Don't add sleep at 23:00", "local_date": "2026-12-31"},
         ):
             assert client.post("/api/commands", json=bad).json() == {"kind": "clarify", "candidates": []}
         assert len(calls) == calls_before

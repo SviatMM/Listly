@@ -267,7 +267,8 @@ export async function resolveDelete(
 }
 
 export type Candidate = Pick<Todo, 'id' | 'title' | 'version'>
-export type Clarification = { kind: 'clarify'; action?: TaskAction; candidates: Candidate[] }
+export type ClarifyContext = { previous_command: string; question: string }
+export type Clarification = { kind: 'clarify'; action?: TaskAction; candidates: Candidate[]; question?: string }
 type TitleDraft = { kind: 'draft'; title: string; list_id: number; due_date?: string; due_time?: string }
 type CommandResult = TitleDraft | AppliedCreate | AppliedTask | UnchangedTask | DeletePreview | Clarification
 
@@ -275,84 +276,43 @@ function isTaskAction(value: unknown): value is TaskAction {
   return value === 'complete_todo' || value === 'delete_todo'
 }
 
-const SPOKEN_HOUR_ALT =
-  "one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|" +
-  "першій|другій|третій|четвертій|п'ятій|шостій|сьомій|восьмій|дев'ятій|десятій|одинадцятій|дванадцятій|" +
-  "першу|другу|третю|четверту|п'яту|шосту|сьому|восьму|дев'яту|десяту|одинадцяту|дванадцяту|" +
-  "одна|дві|три|чотири|п'ять|шість|сім|вісім|дев'ять|десять|одинадцять|дванадцять"
-const UA_ORDINAL_HOUR_ALT =
-  "першій|другій|третій|четвертій|п'ятій|шостій|сьомій|восьмій|дев'ятій|десятій|одинадцятій|дванадцятій|" +
-  "першу|другу|третю|четверту|п'яту|шосту|сьому|восьму|дев'яту|десяту|одинадцяту|дванадцяту"
-// Mirrors backend/commands.py POLITE_WORDS and complete/delete NATURAL_VERBS so
-// non-create actions on clock-titled tasks never send local_date.
-const POLITE_PREFIX_WORDS = new Set([
-  'please', 'pls', 'could', 'can', 'would', 'you', 'hey', 'hi', 'listly', 'just', 'kindly',
-  'i', 'want', 'need', 'to', "let's", 'lets',
-  'будь', 'ласка', 'можеш', 'можете', 'привіт', 'просто', 'мені', 'хочу', 'треба', 'потрібно',
-  'задачу', 'завдання', 'task', 'todo',
-])
-const NON_CREATE_VERBS = new Set([
-  'complete', 'finish', 'mark', 'check', 'delete', 'remove', 'trash',
-  'заверши', 'завершити', 'виконай', 'виконати', 'познач', 'відміть', 'закрий',
-  'видали', 'видалити', 'прибери', 'прибрати',
-])
-const SCHEDULE_CUE_PATTERN = new RegExp(
-  '(?:^|[^\\p{L}\\d_])(today|tomorrow|сьогодні|завтра|післязавтра)(?:$|[^\\p{L}\\d_])' +
-  '|\\d{4}-\\d\\d-\\d\\d|\\d+:\\d+' +
-  '|(?:^|[^\\p{L}\\d_])(?:о|об|в|у|на|at)\\s+\\d{1,2}[ .]\\d{2}(?:$|[^\\p{L}\\d_])' +
-  `|(?:^|[^\\p{L}\\d_])(?:\\d{1,2}(?::\\d{2})?\\s*|(?:${SPOKEN_HOUR_ALT})\\s+)[ap]\\.?m\\.?(?=$|\\s|[.,!?;:])` +
-  `|(?:^|[^\\p{L}\\d_])(?:\\d{1,2}(?::\\d{2})?|${SPOKEN_HOUR_ALT})(?:\\s+годин[іуа]?)?\\s+(?:ранку|вечора|дня|ночі)(?:$|[^\\p{L}\\d_])` +
-  `|(?:^|[^\\p{L}\\d_])(?:\\d{1,2}(?::\\d{2})?|${SPOKEN_HOUR_ALT})(?:\\s+o'clock)?\\s+in\\s+the\\s+(?:morning|evening|afternoon|night)(?:$|[^\\p{L}\\d_])` +
-  `|(?:^|[^\\p{L}\\d_])(?:\\d{1,2}|${SPOKEN_HOUR_ALT})\\s+(?:o'clock|годин[іуа]?)(?:$|[^\\p{L}\\d_])` +
-  `|(?:^|[^\\p{L}\\d_])(?:at|о|об)\\s+(?:\\d{1,2}|${SPOKEN_HOUR_ALT}|noon|midnight|опівдні|опівночі)(?:$|[^\\p{L}\\d_])` +
-  `|(?:^|[^\\p{L}\\d_])(?:в|у|на)\\s+(?:${UA_ORDINAL_HOUR_ALT}|опівдні|опівночі)(?:$|[^\\p{L}\\d_])` +
-  '|(?:^|[^\\p{L}\\d_])(?:noon|midnight|опівдні|опівночі)(?:$|[^\\p{L}\\d_])',
-  'iu',
-)
-
-function startsWithNonCreateVerb(folded: string): boolean {
-  for (const raw of folded.split(' ')) {
-    const token = raw.replace(/^[.,!?;:"'()[\]{}«»…—–\-“”‘’]+|[.,!?;:"'()[\]{}«»…—–\-“”‘’]+$/g, '').toLowerCase()
-    if (!token) continue
-    if (POLITE_PREFIX_WORDS.has(token)) continue
-    return NON_CREATE_VERBS.has(token)
+function readClarifyQuestion(value: unknown): string | undefined {
+  if (value === undefined) return undefined
+  if (!isNonEmptyString(value) || Array.from(value).length > 160 ||
+      /[\r\n\x00-\x1f\x7f\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/.test(value)) {
+    throw new TypeError('Invalid clarification question.')
   }
-  return false
+  return value
 }
 
-export function isTodayCommand(text: string): boolean {
-  return /(?:^|[^\p{L}\d_])(сьогодні|today)(?:$|[^\p{L}\d_])/iu.test(text)
-}
-
-export function isTomorrowCommand(text: string): boolean {
-  return /(?:^|[^\p{L}\d_])(завтра|tomorrow)(?:$|[^\p{L}\d_])/iu.test(text)
-}
-
-export function hasScheduledCreateCue(text: string): boolean {
-  const folded = text.normalize('NFC').replace(/[\u2018\u2019\u02bc]/g, "'").trim().replace(/\s+/g, ' ')
-  if (!folded || startsWithNonCreateVerb(folded)) return false
-  return SCHEDULE_CUE_PATTERN.test(folded)
-}
+const DRAFT_ALLOWED_KEYS = new Set(['kind', 'list_id', 'title', 'due_date', 'due_time'])
 
 function readDraft(
   result: Record<string, unknown>,
   listId: number,
   localDate?: string,
-  commandText = '',
 ): TitleDraft {
   if (result.list_id !== listId || !isNonEmptyString(result.title) || Array.from(result.title).length > 500 ||
-    /[\x00-\x1f\x7f\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/.test(result.title)) throw new TypeError('Invalid title suggestion.')
-  if (localDate) {
-    const hasTomorrow = isTomorrowCommand(commandText)
-    if (hasTomorrow && isTodayCommand(commandText)) throw new TypeError('Invalid deadline.')
-    const expectedDelta = hasTomorrow ? 86400000 : 0
-    if (Object.keys(result).length !== 5 || !isCalendarDate(result.due_date) ||
-      typeof result.due_time !== 'string' || !/^([01]\d|2[0-3]):[0-5]\d$/.test(result.due_time) ||
-      Date.parse(result.due_date) - Date.parse(localDate) !== expectedDelta) throw new TypeError('Invalid deadline.')
-    return { kind: 'draft', list_id: listId, title: result.title, due_date: result.due_date, due_time: result.due_time }
+    /[\x00-\x1f\x7f\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/.test(result.title)) {
+    throw new TypeError('Invalid title suggestion.')
   }
-  if (Object.keys(result).length !== 3) throw new TypeError('Invalid title suggestion.')
-  return { kind: 'draft', list_id: listId, title: result.title }
+  if (!Object.keys(result).every(key => DRAFT_ALLOWED_KEYS.has(key))) {
+    throw new TypeError('Invalid title suggestion.')
+  }
+  const hasDate = result.due_date !== undefined
+  const hasTime = result.due_time !== undefined
+  if (hasTime && !hasDate) throw new TypeError('Invalid deadline.')
+  if (hasDate) {
+    if (!isCalendarDate(result.due_date)) throw new TypeError('Invalid deadline.')
+    if (localDate && result.due_date < localDate) throw new TypeError('Invalid deadline.')
+  }
+  if (hasTime && (typeof result.due_time !== 'string' || !/^([01]\d|2[0-3]):[0-5]\d$/.test(result.due_time))) {
+    throw new TypeError('Invalid deadline.')
+  }
+  const draft: TitleDraft = { kind: 'draft', list_id: listId, title: result.title }
+  if (hasDate) draft.due_date = result.due_date as string
+  if (hasTime) draft.due_time = result.due_time as string
+  return draft
 }
 
 export const fileTypes = '.jpg,.jpeg,.png,.webp,.pdf,.docx,.md,.json,.txt'
@@ -378,20 +338,35 @@ function encodeFile(file: File) {
   })
 }
 
-export async function sendFileCommand(listId: number, text: string, files: File[]): Promise<TitleDraft | Clarification> {
+export async function sendFileCommand(
+  listId: number,
+  text: string,
+  files: File[],
+  localDate?: string,
+  clarifyContext?: ClarifyContext,
+): Promise<TitleDraft | Clarification> {
   const error = fileSelectionError(files)
-  if (error || !files.length || !text.trim()) throw new Error(error ?? 'Include a command and files.')
+  if (error || !files.length) throw new Error(error ?? 'Choose files to send.')
   const uploads = await Promise.all(files.map(async file => ({
     name: file.name, mime: file.type, data: await encodeFile(file),
   })))
   const result = await requestJson('/api/commands/attachments', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ list_id: listId, text, files: uploads }),
+    body: JSON.stringify({
+      list_id: listId,
+      text: text.trim(),
+      files: uploads,
+      local_date: localDate,
+      clarify_context: clarifyContext,
+    }),
   }, 30_000)
-  if (result.kind === 'draft') return readDraft(result, listId)
+  if (result.kind === 'draft') return readDraft(result, listId, localDate)
   if (result.kind === 'clarify' && Array.isArray(result.candidates) && result.candidates.length === 0 &&
-      Object.keys(result).length === 2) return { kind: 'clarify', candidates: [] }
+      Object.keys(result).every(k => k === 'kind' || k === 'candidates' || k === 'question')) {
+    const question = readClarifyQuestion(result.question)
+    return question ? { kind: 'clarify', candidates: [], question } : { kind: 'clarify', candidates: [] }
+  }
   throw new TypeError('Invalid file suggestion.')
 }
 
@@ -400,13 +375,19 @@ export async function sendCommand(
   text: string,
   timeoutMs = DEFAULT_TIMEOUT_MS,
   localDate?: string,
+  clarifyContext?: ClarifyContext,
 ): Promise<CommandResult> {
   const result = await requestJson('/api/commands', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ list_id: listId, text, local_date: localDate }),
+    body: JSON.stringify({
+      list_id: listId,
+      text,
+      local_date: localDate,
+      clarify_context: clarifyContext,
+    }),
   }, timeoutMs)
-  if (result.kind === 'draft') return readDraft(result, listId, localDate, text)
+  if (result.kind === 'draft') return readDraft(result, listId, localDate)
   if (result.kind === 'clarify' && Array.isArray(result.candidates)) {
     const validAction = result.candidates.length === 0
       ? (result.action === undefined || isTaskAction(result.action))
@@ -421,10 +402,14 @@ export async function sendCommand(
       return true
     })
     if (validAction && validCandidates) {
-      return result as Clarification
+      const question = readClarifyQuestion(result.question)
+      const out: Clarification = { kind: 'clarify', candidates: result.candidates as Candidate[] }
+      if (result.action !== undefined) out.action = result.action as TaskAction
+      if (question !== undefined) out.question = question
+      return out
     }
   }
-  if (!localDate && isPositiveInt(result.id)) {
+  if (isPositiveInt(result.id)) {
     if (result.kind === 'unchanged' &&
         (result.action === undefined || result.action === 'complete_todo') &&
         (result.list_id === undefined || result.list_id === listId)) {

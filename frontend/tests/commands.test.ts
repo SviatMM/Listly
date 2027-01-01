@@ -1,9 +1,13 @@
 import assert from 'node:assert/strict'
 import { afterEach, it } from 'node:test'
-import { applyTaskAction, createTask, hasScheduledCreateCue, resolveDelete, sendCommand, fileSelectionError, sendFileCommand } from '../src/api.ts'
+import { applyTaskAction, createTask, resolveDelete, sendCommand, fileSelectionError, sendFileCommand } from '../src/api.ts'
 
 const originalFetch = globalThis.fetch
-afterEach(() => { globalThis.fetch = originalFetch })
+const originalFileReader = globalThis.FileReader
+afterEach(() => {
+  globalThis.fetch = originalFetch
+  globalThis.FileReader = originalFileReader
+})
 
 const candidate = { id: 8, version: 2, title: 'Report' }
 const clarify = { kind: 'clarify', action: 'complete_todo', candidates: [candidate] }
@@ -140,76 +144,86 @@ it('accepts a scoped plain-text title draft without executing a second request',
 })
 
 
-it('checks the exact next calendar day and clock before opening a scheduled draft', async () => {
-  const draft = { kind: 'draft', list_id: 1, title: 'Run', due_date: '2028-02-29', due_time: '11:00' }
+it('validates undated, date-only, and date+time drafts and rejects past or malformed deadlines', async () => {
+  const dated = { kind: 'draft', list_id: 1, title: 'Run', due_date: '2028-02-29', due_time: '11:00' }
   const send = () => sendCommand(1, 'Tomorrow at 11:00 Run', undefined, '2028-02-28')
   globalThis.fetch = async (_, init) => {
     assert.equal(JSON.parse(String(init?.body)).local_date, '2028-02-28')
-    return Response.json(draft)
+    return Response.json(dated)
   }
-  assert.deepEqual(await send(), draft)
-  for (const patch of [{ due_date: '2028-02-28' }, { due_date: '2028-02-30' }, { due_date: '2028-03-01' }, { due_time: '24:00' },
-    { due_time: undefined }, { id: 1 }, { kind: 'applied', id: 1, action: 'create_todo' }]) {
-    globalThis.fetch = async () => Response.json({ ...draft, ...patch })
+  assert.deepEqual(await send(), dated)
+
+  // Date-only draft (no due_time) and undated draft are valid alongside local_date.
+  const dateOnly = { kind: 'draft', list_id: 1, title: 'Submit form', due_date: '2028-03-05' }
+  globalThis.fetch = async () => Response.json(dateOnly)
+  assert.deepEqual(await sendCommand(1, 'Submit form by March 5', undefined, '2028-02-28'), dateOnly)
+
+  const undated = { kind: 'draft', list_id: 1, title: 'Buy tea' }
+  globalThis.fetch = async () => Response.json(undated)
+  assert.deepEqual(await sendCommand(1, 'Need to buy tea', undefined, '2028-02-28'), undated)
+
+  // Reject past dates, impossible calendar dates, bad times, due_time without due_date, and extra keys.
+  for (const bad of [
+    { ...dated, due_date: '2028-02-27' },
+    { ...dated, due_date: '2028-02-30' },
+    { ...dated, due_time: '24:00' },
+    { kind: 'draft', list_id: 1, title: 'Run', due_time: '11:00' },
+    { ...dated, id: 1 },
+    { ...dated, action: 'delete_todo' },
+  ]) {
+    globalThis.fetch = async () => Response.json(bad)
     await assert.rejects(send(), TypeError)
   }
+
+  // Non-create actions (complete/delete preview) still work when local_date is sent with every command.
+  globalThis.fetch = async () => Response.json({ kind: 'applied', action: 'complete_todo', list_id: 1, id: 7 })
+  assert.deepEqual(
+    await sendCommand(1, 'Complete Meeting at 11:00', undefined, '2028-02-28'),
+    { kind: 'applied', action: 'complete_todo', list_id: 1, id: 7 },
+  )
 })
 
-it('detects scheduled create cues and enforces exact local day on time-only and today drafts', async () => {
-  for (const text of [
-    'запиши, що мені на 23:00 спати',
-    'додай на 23:00 спати',
-    'Create task at 11 AM call Mom',
-    'Today at 23:00 sleep',
-    'Додай на одинадцяту ранку зал',
-    'Додай чай сьогодні в 12 00',
-    'Додай спати на 23.00',
-    'Завтра о 11:00 піти в зал',
-  ]) {
-    assert.equal(hasScheduledCreateCue(text), true, text)
+it('sends files alone without mandatory text and passes local_date to /api/commands/attachments', async () => {
+  class StubFileReader {
+    result: string | null = null
+    onload: (() => void) | null = null
+    onerror: (() => void) | null = null
+    onabort: (() => void) | null = null
+    readAsDataURL() {
+      this.result = 'data:text/markdown;base64,YnJpZWY='
+      this.onload?.()
+    }
   }
-  for (const text of [
-    'Add Milk',
-    'Add 2 apples',
-    'Add I am busy',
-    'Add sync with PM',
-    'Додай план дня',
-    'Додай квитки на 2 особи',
-    'Complete Meeting at 11:00',
-    'Delete Meeting at 11:00',
-    'Будь ласка, видали Tea tomorrow at 11:00',
-    'I want to complete Meeting at 11:00',
-    'I need to delete Meeting at 11:00',
-    'Мені треба видалити Meeting at 11:00',
-    'Хочу завершити Meeting at 11:00',
-    "Let's complete Meeting at 11:00",
-    'Hi, listly, can you, please delete Meeting at 11:00',
-  ]) {
-    assert.equal(hasScheduledCreateCue(text), false, text)
+  globalThis.FileReader = StubFileReader as unknown as typeof FileReader
+  const file = new File(['brief'], 'brief.md', { type: 'text/markdown' })
+  let captured: Record<string, unknown> | undefined
+  globalThis.fetch = async (url, init) => {
+    assert.equal(url, '/api/commands/attachments')
+    captured = JSON.parse(String(init?.body))
+    return Response.json({ kind: 'draft', list_id: 1, title: 'Review brief', due_date: '2026-12-31' })
   }
+  const result = await sendFileCommand(1, '', [file], '2026-12-31')
+  assert.deepEqual(result, { kind: 'draft', list_id: 1, title: 'Review brief', due_date: '2026-12-31' })
+  assert.equal(captured?.text, '')
+  assert.equal(captured?.local_date, '2026-12-31')
+})
 
-  const todayDraft = { kind: 'draft', list_id: 1, title: 'спати', due_date: '2026-12-31', due_time: '23:00' }
-  const sendToday = () => sendCommand(1, 'запиши, що мені на 23:00 спати', undefined, '2026-12-31')
+it('validates concise clarification questions and forwards 1-turn clarify_context', async () => {
+  const ctx = { previous_command: 'Завтра об одинадцятій піти в зал', question: '11:00 ранку чи 23:00 вечора?' }
   globalThis.fetch = async (_, init) => {
-    assert.equal(JSON.parse(String(init?.body)).local_date, '2026-12-31')
-    return Response.json(todayDraft)
+    const body = JSON.parse(String(init?.body))
+    assert.deepEqual(body.clarify_context, ctx)
+    return Response.json({ kind: 'clarify', candidates: [], question: 'О котрій годині?' })
   }
-  assert.deepEqual(await sendToday(), todayDraft)
+  assert.deepEqual(
+    await sendCommand(1, 'ранку', undefined, '2026-12-31', ctx),
+    { kind: 'clarify', candidates: [], question: 'О котрій годині?' },
+  )
 
-  for (const patch of [
-    { due_date: '2027-01-01' },
-    { due_date: '2026-12-30' },
-    { due_time: '24:00' },
-    { due_time: undefined },
-    { kind: 'applied', id: 1, action: 'create_todo' },
-  ]) {
-    globalThis.fetch = async () => Response.json({ ...todayDraft, ...patch })
-    await assert.rejects(sendToday(), TypeError)
+  for (const badQ of ['', '   ', 'q'.repeat(161), 'line1\nline2', 'bad\u202ebidi', 123]) {
+    globalThis.fetch = async () => Response.json({ kind: 'clarify', candidates: [], question: badQ })
+    await assert.rejects(sendCommand(1, 'test', undefined, '2026-12-31'), TypeError)
   }
-
-  // Conflicting today + tomorrow in command text never accepts a draft.
-  globalThis.fetch = async () => Response.json(todayDraft)
-  await assert.rejects(sendCommand(1, 'Today or tomorrow at 23:00 sleep', undefined, '2026-12-31'), TypeError)
 })
 
 

@@ -7,6 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 MAX_TITLE_LENGTH = 500
 MAX_DESCRIPTION_LENGTH = 4000
 MAX_COMMAND_LENGTH = 500
+MAX_CLARIFY_QUESTION = 160
 MAX_TOKEN_LENGTH = 128
 MAX_API_KEY_LENGTH = 256
 MAX_MODEL_NAME_LENGTH = 128
@@ -39,17 +40,6 @@ class CreateProposal(BaseModel):
         if not cleaned:
             raise ValueError("Enter a task title.")
         return cleaned
-
-
-class StyledCreateProposal(CreateProposal):
-    styled_title: str = Field(max_length=MAX_TITLE_LENGTH)
-
-    @field_validator("styled_title")
-    @classmethod
-    def validate_styled_title(cls, value: str) -> str:
-        if len(value.splitlines()) != 1:
-            raise ValueError("Expected a single title.")
-        return cls.validate_title(value)
 
 
 class CreateTodo(CreateProposal):
@@ -112,13 +102,37 @@ class ConfirmationRequest(BaseModel):
         return value
 
 
+class ClarifyContext(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+
+    previous_command: str = Field(max_length=MAX_COMMAND_LENGTH)
+    question: str = Field(min_length=1, max_length=MAX_CLARIFY_QUESTION)
+
+    @field_validator("previous_command")
+    @classmethod
+    def validate_previous_command(cls, value: str) -> str:
+        if _has_surrogate(value) or _FORBIDDEN_CMD_CHARS.search(value) or len(value.splitlines()) > 1:
+            raise ValueError("Invalid prior command context.")
+        return value.strip()
+
+    @field_validator("question")
+    @classmethod
+    def validate_question(cls, value: str) -> str:
+        if _has_surrogate(value) or _FORBIDDEN_CMD_CHARS.search(value) or len(value.splitlines()) != 1:
+            raise ValueError("Invalid clarification question.")
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("Invalid clarification question.")
+        return cleaned
+
+
 class CommandRequest(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid")
 
     text: str = Field(min_length=1, max_length=MAX_COMMAND_LENGTH)
     list_id: int = Field(gt=0, le=2**63 - 1)
-
     local_date: str | None = Field(None, pattern=r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
+    clarify_context: ClarifyContext | None = None
 
     @field_validator("local_date")
     @classmethod

@@ -12,7 +12,8 @@ from .actions import ActionError, Actions
 from .config import ActionMode
 from .providers import CommandProvider
 from .schemas import (
-    CommandRequest, CreateProposal, CreateRequest, CreateTodo, SelectionRequest, StyledCreateProposal, TaskSelection,
+    CommandRequest, CreateProposal, CreateRequest, CreateTodo, MAX_CLARIFY_QUESTION,
+    SelectionRequest, TaskSelection, _FORBIDDEN_CMD_CHARS, _has_surrogate,
 )
 
 PROPOSAL = TypeAdapter(CreateProposal | TaskSelection)
@@ -210,6 +211,12 @@ def _has_compound_action(text: str) -> bool:
         prefix_tokens = _word_tokens(text[: match.start()])
         if any(token in NATURAL_VERBS for token in prefix_tokens):
             return True
+        matched_verb = _word_tokens(match.group(0))[-1]
+        if (
+            NATURAL_VERBS.get(matched_verb) in ("complete_todo", "delete_todo")
+            and any(token not in POLITE_WORDS for token in prefix_tokens)
+        ):
+            return True
     return False
 
 
@@ -399,6 +406,17 @@ UNSUPPORTED_DATE = re.compile(
 LEADING_NEGATION = frozenset({
     "не", "ні", "нет", "без", "not", "no", "never", "don't", "dont", "without",
 })
+NEGATABLE_VERBS = frozenset(NATURAL_VERBS) | frozenset({
+    "додавай", "додавати", "записуй", "записувати", "створюй", "створювати",
+    "видаляй", "видаляти", "завершуй", "завершувати", "прибирай", "прибирати",
+    "позначай", "відмічай", "закривай",
+})
+STATUS_QUESTION_STARTERS = frozenset({"did", "have", "has", "was", "were", "is", "are", "чи"})
+_DECLARATIVE_STARTER = re.compile(
+    r"^(?:(?:будь\s+ласка|please|просто|just)(?:,\s*|\s+))?"
+    r"(?:мені\s+(?:треба|потрібно)|i\s+(?:need|have)\s+to)\s+",
+    re.I,
+)
 SPOKEN_HOURS = {
     word: hour
     for names in (
@@ -452,15 +470,13 @@ EXTRA_CLOCK = re.compile(
     r"|\b(?:[ap]\.?m|o'clock|годин[іуа]?|in the (?:morning|evening|afternoon|night)|ранку|вечора|дня|ночі|noon|midnight|опівдні|опівночі)\b",
     re.I,
 )
-CREATE_PREFIX = re.compile(
-    r"^(?:(?:будь\s+ласка|можеш|можете|привіт|просто|please|pls|could\s+you|can\s+you|would\s+you|hey|hi|listly|just)(?:,\s*|\s+)){0,3}"
-    r"(?:напиши|написати|додай|додати|створи|створити|запиши|записати|add|create)\b"
+_DEMO_INTRO_PREFIX = re.compile(
+    r"^(?:(?:будь\s+ласка|можеш|можете|можна|привіт|просто|please|pls|could\s+you|can\s+you|would\s+you|hey|hi|listly|just)(?:,\s*|\s+)){0,3}"
+    r"(?:напиши|написати|писати|додай|додати|створи|створити|запиши|записати|add|create)\b"
     r"(?:,?\s*(?:будь\s+ласка|please|мені|for\s+me)(?=\s|[:,]|$))?"
     r"(?:\s+(?:(?:нову|мою|цю)\s+)?(?:таску|таск|задачу|завдання|нотатку)(?=\s|[:,]|$)"
     r"|\s+(?:(?:a|the|new|my)\s+)?(?:task|todo|item|note)(?=\s|[:,]|$))?"
-    r"(?:,?\s*(?:будь\s+ласка|please|мені|for\s+me)(?=\s|[:,]|$))?"
-    r"(?:,?\s*(?:що(?:\s+мені)?|that(?:\s+i\s+(?:need|have)\s+to)?)(?=\s|[:,]|$))?"
-    r"(?:,?\s*(?:будь\s+ласка|please|мені|for\s+me)(?=\s|[:,]|$))?"
+    r"(?:,?\s*(?:будь\s+ласка|please|мені|for\s+me|що(?:\s+мені)?|that(?:\s+i\s+(?:need|have)\s+to)?)(?=\s|[:,]|$)){0,3}"
     r"(?:[:,]\s*|\s+)",
     re.I,
 )
@@ -476,16 +492,131 @@ def _has_schedule_cue(text: str) -> bool:
     return bool(SCHEDULE.search(folded) or TIME_CUE.search(folded))
 
 
-def _has_leading_negation(text: str) -> bool:
-    for token in _word_tokens(text):
-        if token in POLITE_WORDS:
-            continue
-        return token in LEADING_NEGATION
-    return False
+def _is_negated_command(text: str) -> bool:
+    """Block explicit refused commands ('Не додавай...', \"Don't complete...\") while allowing natural 'Не забудь...'."""
+    tokens = _word_tokens(text)
+    idx = 0
+    while idx < len(tokens) and tokens[idx] in POLITE_WORDS:
+        idx += 1
+    if idx >= len(tokens) or tokens[idx] not in LEADING_NEGATION:
+        return False
+    idx += 1
+    while idx < len(tokens) and tokens[idx] in POLITE_WORDS:
+        idx += 1
+    return idx < len(tokens) and tokens[idx] in NEGATABLE_VERBS
 
 
-def _strip_create_intro(text: str) -> tuple[str, bool]:
-    match = CREATE_PREFIX.match(text)
+def _is_status_question(text: str) -> bool:
+    """Block questions asking about existing task status ('Did I complete Milk?'), not polite requests ('Можеш записати...?')."""
+    tokens = _word_tokens(text)
+    if not tokens or tokens[0] not in STATUS_QUESTION_STARTERS:
+        return False
+    return any(NATURAL_VERBS.get(tok) in ("complete_todo", "delete_todo") for tok in tokens[1:])
+
+
+def _clean_clarify_question(raw_question: Any) -> str | None:
+    """Validate an untrusted LLM clarification question: single plain-text line <= 160 chars."""
+    if not isinstance(raw_question, str):
+        return None
+    if _has_surrogate(raw_question) or _FORBIDDEN_CMD_CHARS.search(raw_question):
+        return None
+    if len(raw_question.splitlines()) > 1:
+        return None
+    cleaned = " ".join(raw_question.split()).strip()
+    if (
+        not cleaned
+        or len(cleaned) > MAX_CLARIFY_QUESTION
+        or not any(ch.isalnum() for ch in cleaned)
+        or re.search(r"://|[<>]|[#№]\d", cleaned)
+    ):
+        return None
+    return cleaned
+
+
+def validate_task_draft(
+    raw: Any,
+    list_id: int,
+    local_date: str | None,
+    source_text: str,
+    *,
+    allow_external_date: bool = False,
+    reject_action_title: bool = False,
+) -> dict:
+    """Independently validate an untrusted LLM draft proposal before returning it for manual review."""
+    clarify: dict[str, Any] = {"kind": "clarify", "candidates": []}
+    if not isinstance(raw, dict):
+        raise ActionError(502, "invalid_provider_response", "Invalid command proposal.")
+
+    if raw.get("kind") == "clarify":
+        allowed_clarify = {"kind", "title", "due_date", "due_time", "question", "action", "id"}
+        if not set(raw) <= allowed_clarify:
+            raise ActionError(502, "invalid_provider_response", "Invalid command proposal.")
+        if any(raw.get(k) is not None for k in ("title", "due_date", "due_time", "id")):
+            raise ActionError(502, "invalid_provider_response", "Invalid command proposal.")
+        question = _clean_clarify_question(raw.get("question"))
+        if question is not None:
+            clarify["question"] = question
+        return clarify
+
+    if raw.get("kind") == "draft":
+        if not set(raw) <= {"kind", "title", "due_date", "due_time", "question"} or raw.get("question") is not None:
+            raise ActionError(502, "invalid_provider_response", "Invalid command proposal.")
+    elif raw.get("action") == "create_todo":
+        if not set(raw) <= {"action", "title", "due_date", "due_time"}:
+            raise ActionError(502, "invalid_provider_response", "Invalid command proposal.")
+    else:
+        raise ActionError(502, "invalid_provider_response", "Invalid command proposal.")
+
+    try:
+        todo = CreateTodo.model_validate(
+            {
+                "action": "create_todo",
+                "title": raw.get("title"),
+                "due_date": raw.get("due_date"),
+                "due_time": raw.get("due_time"),
+            },
+            strict=True,
+        )
+    except ValidationError:
+        raise ActionError(502, "invalid_provider_response", "Invalid command proposal.") from None
+
+    words = _word_tokens(todo.title)
+    if (
+        len(todo.title.splitlines()) != 1
+        or not words
+        or not any(ch.isalnum() for ch in todo.title)
+        or re.search(r"[#№;]|://", todo.title)
+        or BULK_COMMAND.search(todo.title)
+        or (reject_action_title and NATURAL_VERBS.get(words[0]) in ("complete_todo", "delete_todo"))
+    ):
+        raise ActionError(502, "invalid_provider_response", "Invalid command proposal.")
+    if len(words) == 1 and words[0] in NATURAL_VERBS:
+        return clarify
+
+    if todo.due_date is not None:
+        proposed = date.fromisoformat(todo.due_date)
+        if local_date is not None:
+            today = date.fromisoformat(local_date)
+            if proposed < today or proposed > today + timedelta(days=3660):
+                return clarify
+        else:
+            if not allow_external_date and todo.due_date not in source_text:
+                return clarify
+            if not 2000 <= proposed.year <= 2100:
+                return clarify
+    elif local_date is None and _has_schedule_cue(source_text):
+        return clarify
+
+    draft: dict[str, Any] = {"kind": "draft", "list_id": list_id, "title": todo.title}
+    if todo.due_date is not None:
+        draft["due_date"] = todo.due_date
+    if todo.due_time is not None:
+        draft["due_time"] = todo.due_time
+    return draft
+
+
+def _strip_demo_intro(text: str) -> tuple[str, bool]:
+    match = _DEMO_INTRO_PREFIX.match(text)
     if not match:
         return text, False
     return text[match.end() :], True
@@ -539,24 +670,34 @@ def _parse_time_expr(match: re.Match) -> str | None:
     return f"{hour:02d}:{minute:02d}"
 
 
-def _scheduled_task(body: CommandRequest) -> CreateTodo | None:
-    """One local calendar day (today or tomorrow), one explicit time, one title. Never infer a write."""
+def _demo_scheduled_draft(body: CommandRequest) -> CreateTodo | None:
+    """Offline Demo fallback: one local day (today or tomorrow), one explicit time, one title. Never writes."""
     if not body.local_date or len(body.text.splitlines()) != 1 or ";" in body.text:
         return None
-    text = unicodedata.normalize("NFC", " ".join(body.text.split())).rstrip(".")
+    raw_text = unicodedata.normalize("NFC", " ".join(body.text.split()))
     if (
-        not text
-        or ANY_EXPLICIT_ID.search(text)
-        or BULK_COMMAND.search(text)
-        or _has_compound_action(text)
-        or _has_leading_negation(text)
+        not raw_text
+        or ANY_EXPLICIT_ID.search(raw_text)
+        or BULK_COMMAND.search(raw_text)
+        or _has_compound_action(raw_text)
+        or _is_negated_command(raw_text)
+        or _is_status_question(raw_text)
     ):
         return None
-    leading, _ = _leading_intent(text)
+    leading, _ = _leading_intent(raw_text)
     if leading in ("complete_todo", "delete_todo"):
         return None
 
-    rest, had_verb = _strip_create_intro(text)
+    text = raw_text.rstrip(".")
+    rest, had_verb = _strip_demo_intro(text)
+    declarative = False
+    if had_verb:
+        rest = rest.rstrip("?.…")
+    else:
+        decl_match = _DECLARATIVE_STARTER.match(rest)
+        if decl_match:
+            rest = rest[decl_match.end() :].rstrip("?.…")
+            declarative = True
     folded = rest.translate(APOSTROPHES)
     if not folded or UNSUPPORTED_DATE.search(folded):
         return None
@@ -594,7 +735,7 @@ def _scheduled_task(body: CommandRequest) -> CreateTodo | None:
 
     has_prep = any(time_match.group(name) is not None for name in ("prep_s", "prep_c", "prep_p"))
     spans = sorted([s for s in (day_span, time_match.span()) if s is not None])
-    if not had_verb:
+    if not had_verb and not declarative:
         if _clean_fragment(rest[: spans[0][0]]):
             return None
         if day_span is None and not has_prep:
@@ -641,14 +782,18 @@ def _handle_live_command(
     rows: list[dict],
     provider: CommandProvider | ProposeFn | None,
     instructions: str,
-    scheduled: CreateTodo | None = None,
 ) -> dict:
     clarify = {"kind": "clarify", "candidates": []}
     if len(body.text.splitlines()) > 1 or ";" in body.text:
         return clarify
 
     cleaned_text = " ".join(body.text.split())
-    if BULK_COMMAND.search(cleaned_text) or _has_compound_action(cleaned_text):
+    if (
+        BULK_COMMAND.search(cleaned_text)
+        or _has_compound_action(cleaned_text)
+        or _is_negated_command(cleaned_text)
+        or _is_status_question(cleaned_text)
+    ):
         return clarify
 
     explicit_id, valid_id = _extract_single_explicit_id(cleaned_text)
@@ -656,18 +801,56 @@ def _handle_live_command(
         return clarify
 
     leading, verb_idx = _leading_intent(cleaned_text)
-    if leading is None:
-        return clarify
-
     text_tokens = _word_tokens(cleaned_text)
+
+    # Channel 1: LLM-first review-only task creation (natural UA/EN phrasing, questions, declarative).
+    # Never sends existing task titles, never executes a write directly.
+    if leading not in ("complete_todo", "delete_todo"):
+        if explicit_id is not None:
+            return clarify
+        if leading == "create_todo" and not text_tokens[verb_idx + 1 :]:
+            return clarify
+        clarify_ctx: dict[str, str] | None = None
+        combined_source = cleaned_text
+        if body.clarify_context is not None:
+            prev = " ".join(body.clarify_context.previous_command.split())
+            if (
+                ";" in prev
+                or ANY_EXPLICIT_ID.search(prev)
+                or BULK_COMMAND.search(prev)
+                or _has_compound_action(prev)
+            ):
+                return clarify
+            clarify_ctx = {"previous_command": prev, "question": body.clarify_context.question}
+            combined_source = f"{prev} {cleaned_text}".strip()
+        if body.local_date is None and _has_schedule_cue(combined_source):
+            return clarify
+        if provider is None:
+            raise ActionError(503, "unavailable", "Live AI command provider is not configured on the server.")
+        try:
+            if hasattr(provider, "propose_draft"):
+                raw = provider.propose_draft(
+                    cleaned_text,
+                    local_date=body.local_date,
+                    instructions=instructions,
+                    clarify_context=clarify_ctx,
+                )
+            else:
+                raw = _invoke_provider(provider, cleaned_text, [])
+        except ActionError:
+            raise
+        except TimeoutError:
+            raise ActionError(504, "timeout", "Command timed out. Try again.") from None
+        except Exception:
+            raise ActionError(502, "provider_error", "Could not process the command. Try again.") from None
+        return validate_task_draft(raw, body.list_id, body.local_date, combined_source)
+
+    # Channel 2: Existing-task completion & deletion retain strict deterministic target/wrapper/preview guards.
     payload_tokens = text_tokens[verb_idx + 1 :]
     if not payload_tokens:
         return clarify
 
-    # Fail closed on post-verb negation, exclusion, or contrast for complete/delete
-    # (e.g. "Complete anything except #1", "Заверши іншу задачу, не чай").
-    # Create titles like "Додай Не забути молоко" remain allowed.
-    if leading in ("complete_todo", "delete_todo") and EXCLUSION_PATTERN.search(" ".join(payload_tokens)):
+    if EXCLUSION_PATTERN.search(" ".join(payload_tokens)):
         exact_literal = [
             row for row in rows
             if _word_tokens(row["title"]) == payload_tokens
@@ -682,7 +865,7 @@ def _handle_live_command(
             return {"kind": "clarify", "action": leading, "candidates": _format_candidates(exact_literal)}
         return clarify
 
-    if leading in ("complete_todo", "delete_todo") and explicit_id is not None:
+    if explicit_id is not None:
         id_positions = [i for i, tok in enumerate(payload_tokens) if EXPLICIT_ID.fullmatch(tok)]
         if len(id_positions) != 1:
             return clarify
@@ -697,15 +880,9 @@ def _handle_live_command(
         raise ActionError(503, "unavailable", "Live AI command provider is not configured on the server.")
 
     # Never send the database, versions, descriptions, deadlines, other lists, or Trash.
-    style_title = leading == "create_todo" and bool(instructions)
     try:
-        if style_title:
-            if explicit_id is not None or _has_schedule_cue(cleaned_text):
-                return clarify
-            raw = provider.propose(cleaned_text, [], instructions=instructions)
-        else:
-            minimal_candidates = _bounded_provider_candidates(cleaned_text, [] if scheduled else rows, explicit_id=explicit_id)
-            raw = _invoke_provider(provider, cleaned_text, minimal_candidates)
+        minimal_candidates = _bounded_provider_candidates(cleaned_text, rows, explicit_id=explicit_id)
+        raw = _invoke_provider(provider, cleaned_text, minimal_candidates)
     except ActionError:
         raise
     except TimeoutError:
@@ -715,42 +892,19 @@ def _handle_live_command(
 
     if isinstance(raw, dict) and raw.get("kind") == "clarify" and set(raw) <= {"kind", "action"}:
         clarify_action = raw.get("action")
-        if clarify_action in ("complete_todo", "delete_todo") and clarify_action == leading:
+        if clarify_action == leading:
             matches = _partial_live_matches(text_tokens, rows, clarify_action)
             if matches:
                 return {"kind": "clarify", "action": clarify_action, "candidates": _format_candidates(matches)}
         return clarify
 
     try:
-        if style_title:
-            proposal = StyledCreateProposal.model_validate(raw, strict=True)
-        else:
-            proposal = PROPOSAL.validate_python(raw, strict=True)
+        proposal = PROPOSAL.validate_python(raw, strict=True)
     except ValidationError:
         raise ActionError(502, "invalid_provider_response", "Invalid command proposal.") from None
 
-    if proposal.action != leading:
+    if proposal.action != leading or isinstance(proposal, CreateProposal):
         return clarify
-
-    if isinstance(proposal, CreateProposal):
-        if explicit_id is not None or _has_schedule_cue(cleaned_text):
-            return clarify
-        title_tokens = _word_tokens(proposal.title)
-        if not title_tokens or not _contains_subsequence(payload_tokens, title_tokens):
-            return clarify
-        if scheduled:
-            if normalize(proposal.title) != normalize(scheduled.title):
-                return clarify
-            title = proposal.styled_title if isinstance(proposal, StyledCreateProposal) else scheduled.title
-            return {"kind": "draft", "list_id": body.list_id, "title": title,
-                    "due_date": scheduled.due_date, "due_time": scheduled.due_time}
-        if isinstance(proposal, StyledCreateProposal):
-            # A translation cannot be verified by substring. Only the manual form can commit it.
-            return {"kind": "draft", "list_id": body.list_id, "title": proposal.styled_title}
-        return actions.execute(CreateRequest(
-            list_id=body.list_id,
-            proposal=CreateTodo(action="create_todo", title=proposal.title),
-        ))
 
     selected = next((row for row in rows if row["id"] == proposal.id), None)
     if selected is None:
@@ -828,21 +982,22 @@ def handle_command(
     rows = store.command_candidates(actions.path, body.list_id)
     if rows is None:
         raise ActionError(404, "not_found", "The selected list does not exist.")
+    if mode == "live":
+        return _handle_live_command(body, actions, rows, provider, instructions)
     if _has_schedule_cue(body.text):
         leading, _ = _leading_intent(body.text)
         if leading in ("complete_todo", "delete_todo"):
             if not any(_has_schedule_cue(row["title"]) for row in rows):
                 return {"kind": "clarify", "candidates": []}
         else:
-            scheduled = _scheduled_task(body)
+            scheduled = _demo_scheduled_draft(body)
             if not scheduled:
                 return {"kind": "clarify", "candidates": []}
-            if mode == "live":
-                # Only the verified title crosses the provider boundary, never local dates or task IDs.
-                create = body.model_copy(update={"text": "Add " + scheduled.title})
-                return _handle_live_command(create, actions, rows, provider, instructions, scheduled)
-            return {"kind": "draft", "list_id": body.list_id, "title": scheduled.title,
-                    "due_date": scheduled.due_date, "due_time": scheduled.due_time}
-    if mode == "live":
-        return _handle_live_command(body, actions, rows, provider, instructions)
+            return {
+                "kind": "draft",
+                "list_id": body.list_id,
+                "title": scheduled.title,
+                "due_date": scheduled.due_date,
+                "due_time": scheduled.due_time,
+            }
     return _handle_mock_command(body, actions, rows, provider)

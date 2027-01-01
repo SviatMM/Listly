@@ -1,5 +1,6 @@
 """Bounded, one-shot input for a review-only task title. No filesystem or action executor."""
 import base64
+from datetime import date
 from io import BytesIO
 import json
 from pathlib import Path
@@ -9,13 +10,21 @@ from zipfile import BadZipFile, ZipFile, ZIP_DEFLATED, ZIP_STORED
 import zlib
 
 from fastapi import Request
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 from . import store
 from .actions import ActionError
-from .commands import BULK_COMMAND, CREATE_PREFIX, NATURAL_VERBS, _has_schedule_cue, _word_tokens
+from .commands import (
+    BULK_COMMAND,
+    _has_compound_action,
+    _has_schedule_cue,
+    _is_negated_command,
+    _is_status_question,
+    _leading_intent,
+    validate_task_draft,
+)
 from .providers import OpenAICommandProvider, ProviderResponseError
-from .schemas import CommandRequest, CreateProposal
+from .schemas import ClarifyContext, MAX_COMMAND_LENGTH, _FORBIDDEN_CMD_CHARS, _has_surrogate
 
 MAX_FILE = 5 * 1024 * 1024
 MAX_BODY = 3 * ((MAX_FILE + 2) // 3 * 4) + 32 * 1024  # base64 plus JSON metadata
@@ -39,8 +48,28 @@ class Upload(BaseModel):
     data: str = Field(min_length=1, max_length=(MAX_FILE + 2) // 3 * 4)
 
 
-class FileCommand(CommandRequest):
+class FileCommand(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+
+    text: str = Field("", max_length=MAX_COMMAND_LENGTH)
+    list_id: int = Field(gt=0, le=2**63 - 1)
+    local_date: str | None = Field(None, pattern=r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
+    clarify_context: ClarifyContext | None = None
     files: list[Upload] = Field(min_length=1, max_length=3)
+
+    @field_validator("local_date")
+    @classmethod
+    def validate_local_date(cls, value: str | None) -> str | None:
+        if value is not None and date.fromisoformat(value) == date.max:
+            raise ValueError("No following day.")
+        return value
+
+    @field_validator("text")
+    @classmethod
+    def validate_text(cls, value: str) -> str:
+        if _has_surrogate(value) or _FORBIDDEN_CMD_CHARS.search(value):
+            raise ValueError("Command contains unsupported control characters.")
+        return value.strip()
 
 
 def invalid(message="Check the file format, size and contents."):
@@ -168,34 +197,61 @@ def suggest_task(raw: bytearray, path: Path, provider: OpenAICommandProvider, pr
     try:
         body = FileCommand.model_validate_json(raw)
     except ValidationError:
-        raise invalid("Send one command and up to three files of 5 MiB each.") from None
+        raise invalid("Send up to three files of 5 MiB each with an optional short note.") from None
     if not store.list_exists(path, body.list_id):
         raise ActionError(404, "not_found", "The selected list does not exist.")
     clarify = {"kind": "clarify", "candidates": []}
-    # No selection, change, deletion, links, implicit deadlines or batches from attachments.
-    tail = CREATE_PREFIX.sub("", body.text).strip()
-    if (body.local_date or not tail or tail == body.text
-            or re.search(r"[#№;\r\n]|://|\b(tasks|todos|задачі|завданнями|усі|всі|each|multiple)\b", tail, re.I)
-            or _has_schedule_cue(tail) or BULK_COMMAND.search(body.text)
-            or any(word in NATURAL_VERBS for word in _word_tokens(tail))):
-        return clarify
-    check_sensitive((body.text + "\n" + preferences).encode())
-    reply = provider.suggest_from_files(body.text, verified_parts(body.files), preferences)
+    cleaned = " ".join(body.text.split())
+    # Allow files/screenshots alone (empty text) or natural text+files; block destructive, bulk, or unsafe text.
+    if cleaned:
+        leading, _ = _leading_intent(cleaned)
+        if (
+            len(body.text.splitlines()) > 1
+            or leading in ("complete_todo", "delete_todo")
+            or _is_negated_command(cleaned)
+            or _is_status_question(cleaned)
+            or _has_compound_action(cleaned)
+            or BULK_COMMAND.search(cleaned)
+            or re.search(r"[#№;]|://|\b(tasks|todos|задачі|завданнями|усі|всі|each|multiple)\b", cleaned, re.I)
+            or (body.local_date is None and _has_schedule_cue(cleaned))
+        ):
+            return clarify
+    clarify_ctx: dict[str, str] | None = None
+    if body.clarify_context is not None:
+        prev = " ".join(body.clarify_context.previous_command.split())
+        if (
+            BULK_COMMAND.search(prev)
+            or _has_compound_action(prev)
+            or re.search(r"[#№;]|://", prev)
+            or (body.local_date is None and _has_schedule_cue(prev))
+        ):
+            return clarify
+        clarify_ctx = {"previous_command": prev, "question": body.clarify_context.question}
+    sensitive_blob = cleaned + "\n" + preferences
+    if clarify_ctx is not None:
+        sensitive_blob += "\n" + clarify_ctx["previous_command"] + "\n" + clarify_ctx["question"]
+    check_sensitive(sensitive_blob.encode())
+    reply = provider.suggest_from_files(
+        cleaned, verified_parts(body.files), preferences,
+        local_date=body.local_date, clarify_context=clarify_ctx,
+    )
     if reply is None:
         return clarify
     try:
         result = json.loads(reply)
-        if not isinstance(result, dict) or result.keys() != {"kind", "title"}:
-            raise ValueError()
-        if result["kind"] == "clarify" and result["title"] is None:
-            return clarify
-        if result["kind"] != "draft":
-            raise ValueError()
-        title = CreateProposal(action="create_todo", title=result["title"]).title
-        words = _word_tokens(title)
-        if (not words or len(title.splitlines()) != 1 or re.search(r"[#№;]|://", title) or SENSITIVE.search(title.encode())
-                or BULK_COMMAND.search(title) or NATURAL_VERBS.get(words[0]) in ("complete_todo", "delete_todo")):
-            raise ValueError()
     except (ValueError, RecursionError):
         raise ProviderResponseError("Invalid file suggestion. No task was created.") from None
-    return {"kind": "draft", "list_id": body.list_id, "title": title}
+    if not isinstance(result, dict) or result.keys() != {"kind", "title", "due_date", "due_time", "question"}:
+        raise ProviderResponseError("Invalid file suggestion. No task was created.")
+    try:
+        draft = validate_task_draft(
+            result, body.list_id, body.local_date, cleaned,
+            allow_external_date=True, reject_action_title=True,
+        )
+    except ActionError as exc:
+        raise ProviderResponseError("Invalid file suggestion. No task was created.") from exc
+    if draft["kind"] == "draft" and SENSITIVE.search(draft["title"].encode()):
+        raise ProviderResponseError("Invalid file suggestion. No task was created.")
+    if draft["kind"] == "clarify" and "question" in draft and SENSITIVE.search(draft["question"].encode()):
+        draft.pop("question", None)
+    return draft
