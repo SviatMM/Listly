@@ -2,7 +2,6 @@ import { useEffect, useRef, useState, type FormEvent, type ReactEventHandler } f
 import {
   applyTaskAction,
   createTask,
-  hasScheduledCreateCue,
   readSettings,
   readTasks,
   resolveDelete,
@@ -161,6 +160,11 @@ export function AppShell() {
   const titleRef = useRef<HTMLInputElement>(null)
   const settingsTrigger = useRef<HTMLButtonElement>(null)
   const [previousPage, setPreviousPage] = useState<'Tasks' | 'Calendar'>('Tasks')
+  const [pendingClarify, setPendingClarify] = useState<{
+    listId: number
+    previousCommand: string
+    question: string
+  } | null>(null)
 
   function preferredList(lists: TaskList[]) {
     return lists.find(list => list.id === preferences.defaultList) ?? findInboxList(lists)
@@ -190,6 +194,7 @@ export function AppShell() {
     setCompletion('')
     setNoticeAction(null)
     setChoices(undefined)
+    setPendingClarify(null)
   }
 
   function stopStreamTracks(stream: MediaStream | null) {
@@ -680,7 +685,7 @@ export function AppShell() {
 
   async function startVoice() {
     if (busy || voiceActiveRef.current || voiceState !== 'idle' || !commandList || pendingDelete) return
-    clearNotice()
+    if (!pendingClarify) clearNotice()
     if (mode === 'mock') {
       hint('Dictation is off in Demo. Type a command or configure Live in Settings.')
       return
@@ -898,11 +903,15 @@ export function AppShell() {
   }
 
   async function runCommand(choice?: Candidate) {
-    if (busy || commandInFlightRef.current || voiceState !== 'idle' || !commandList || !command.trim() || pendingDelete) return
+    if (busy || commandInFlightRef.current || voiceState !== 'idle' || !commandList || (!command.trim() && !files.length) || pendingDelete) return
     commandInFlightRef.current = true
     const capturedId = voiceListIdRef.current
     const targetList = (capturedId !== null ? lists.find(item => item.id === capturedId) : undefined) ?? commandList
     const listId = targetList.id
+    const submittedText = command.trim()
+    const activeClarify = !choice && mode === 'live' && pendingClarify && pendingClarify.listId === listId
+      ? { previous_command: pendingClarify.previousCommand, question: pendingClarify.question }
+      : undefined
     voiceListIdRef.current = null
     workspace.current?.scrollTo(0, 0)
     setSaving(true)
@@ -911,28 +920,28 @@ export function AppShell() {
     pendingFocus.current = 'command'
     try {
       if (files.length && mode !== 'live') {
-        hint('Demo cannot interpret attachments. Remove them to send a text command.')
+        hint('Switch to Live in Settings to send files.')
         return
       }
       if (files.length && hasUnconfirmedDraft) {
-        hint('Review the previous draft in Add task before sharing files.')
+        hint('Finish or cancel the open task draft first.')
         return
       }
       if (!choice && mode === 'live' && settings && !settings.llm_ready) {
-        hint('Set the API key and save a command model in Settings → AI.')
+        hint('Set the API key and command model in Settings → AI.')
         return
       }
       if (choice && (!choices?.action || !currentCandidate(choice))) {
         throw new Error('The list changed. Check the tasks and send the command again.')
       }
-      const scheduled = hasScheduledCreateCue(command)
+      const localDate = getLocalIsoDate()
       const result = choice && choices?.action
         ? await applyTaskAction(listId, choice.version, choices.action, choice.id)
-        : files.length ? await sendFileCommand(listId, command.trim(), files)
-        : await sendCommand(listId, command.trim(), undefined, scheduled ? getLocalIsoDate() : undefined)
+        : files.length ? await sendFileCommand(listId, submittedText, files, localDate, activeClarify)
+        : await sendCommand(listId, submittedText, undefined, localDate, activeClarify)
       if (result.kind === 'draft') {
         if (hasUnconfirmedDraft) {
-          islandError('Review the previous draft in Add task before creating a new task.')
+          islandError('Finish or cancel the open task draft first.')
           return
         }
         setFormError('')
@@ -942,13 +951,23 @@ export function AppShell() {
       }
       if (result.kind === 'clarify') {
         setChoices(result)
-        hint(result.candidates.length
-          ? 'Choose the task you meant.'
-          : files.length ? 'Ask for one task, for example “Create a task from this file”.'
-          : scheduled ? /[\u0400-\u04ff]/.test(command)
-            ? 'Уточніть одну задачу й точний час, наприклад «Додай на 23:00 спати» або «Завтра о 11:00 піти в зал».'
-            : 'Specify one task and exact time, for example “Create task at 11:00 AM call Mom” or “Today at 23:00 sleep”.'
-          : 'Please specify one task and what you want to do with it.')
+        const uk = /[\u0400-\u04ff]/.test(submittedText) ||
+          /[\u0400-\u04ff]/.test(activeClarify?.previous_command ?? '') ||
+          (!submittedText && settings?.speech_language === 'uk')
+        const fallback = result.candidates.length
+          ? (uk ? 'Яку саме задачу ви маєте на увазі?' : 'Which task did you mean?')
+          : files.length
+            ? (uk ? 'Яку саме задачу створити з цього файлу?' : 'Which single task should be drafted from this file?')
+            : (uk ? 'Уточніть, будь ласка, яку одну задачу чи час ви маєте на увазі?' : 'Could you clarify which single task, action, or time you meant?')
+        const question = result.question ?? fallback
+        hint(question)
+        if (mode === 'live' && result.candidates.length === 0) {
+          const priorCmd = activeClarify
+            ? [activeClarify.previous_command, submittedText].filter(Boolean).join(' ').slice(0, 500)
+            : submittedText
+          setPendingClarify({ listId, previousCommand: priorCmd, question })
+          setCommand('')
+        }
         return
       }
       if (result.kind === 'preview') {
@@ -959,6 +978,9 @@ export function AppShell() {
         commandDeletePending.current = true
         setPendingDelete(result)
       } else if (result.kind === 'applied' && result.action === 'create_todo') {
+        if (mode === 'live') {
+          throw new TypeError('Unverified task creation.')
+        }
         if (await refresh({ id: result.id, listId, state: 'open' })) {
           setRecent(result.id)
           hint('Task created.')
@@ -1128,7 +1150,9 @@ export function AppShell() {
         event.preventDefault()
         cancelVoice()
       } else if (feedback) {
+        event.preventDefault()
         clearNotice()
+        commandInput.current?.focus()
       } else if (settingsOpen && !busy) {
         event.preventDefault()
         navigate(previousPage)
@@ -1143,9 +1167,39 @@ export function AppShell() {
           onEdit={text => {
             setCommand(text)
             if (!text.trim()) voiceListIdRef.current = null
-            clearNotice()
+            if (!pendingClarify) clearNotice()
           }}
           fileCount={files.length}
+          clarifying={Boolean(pendingClarify)}
+          expanded={files.length > 0 || Boolean(feedback)}
+          drawer={(files.length > 0 || feedback) ? (
+            <>
+              {files.length > 0 && (
+                <Attachments files={files} live={mode === 'live'} busy={busy || voiceState !== 'idle'}
+                  remove={index => {
+                    setFiles(files.filter((_, i) => i !== index))
+                    clearNotice()
+                    commandInput.current?.focus()
+                  }} />
+              )}
+              {feedback && (
+                <div className="island-note" role={feedback.error ? 'alert' : 'status'}>
+                  <span className="island-note-text">{feedback.text}</span>
+                  <button
+                    type="button"
+                    className="island-note-close"
+                    aria-label="Dismiss message"
+                    onClick={() => {
+                      clearNotice()
+                      commandInput.current?.focus()
+                    }}
+                  >
+                    <Icon name="close" size={12} />
+                  </button>
+                </div>
+              )}
+            </>
+          ) : undefined}
           onAttach={selection => {
             clearNotice()
             const next = [...files, ...selection]
@@ -1154,25 +1208,15 @@ export function AppShell() {
             else setFiles(next)
             commandInput.current?.focus()
           }}
-          onSendHint={() => { if (mode === 'live') hint('Use the Send button to include the selected files.') }}
+          onSendHint={() => {
+            if (mode === 'live') hint('Click Send to upload attached files.')
+            else hint('Switch to Live in Settings to send files.')
+          }}
           onSend={() => void runCommand()}
           onStartVoice={() => void startVoice()}
           onStopVoice={stopVoice}
           onCancelVoice={() => cancelVoice()} />
       </TopBar>
-      {!!files.length && (
-        <Attachments files={files} live={mode === 'live'} busy={busy || voiceState !== 'idle'}
-          remove={index => {
-            setFiles(files.filter((_, i) => i !== index))
-            clearNotice()
-            commandInput.current?.focus()
-          }} />
-      )}
-      {feedback && (
-        <div className="island-feedback" role={feedback.error ? 'alert' : 'status'}>
-          {feedback.text}
-        </div>
-      )}
       <div className="shell-body">
         <TaskNavigation lists={lists} counts={counts} busy={busy} view={view}
           selectView={selectView} page={page} navigate={navigate} settingsTrigger={settingsTrigger}

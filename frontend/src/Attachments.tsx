@@ -21,22 +21,46 @@ export function Attachments({ files, live, busy, remove }: {
   busy: boolean
   remove: (index: number) => void
 }) {
+  const [showInfo, setShowInfo] = useState(false)
+  const disclosure = live
+    ? 'Sent to OpenAI only when you click Send. Exclude sensitive data.'
+    : 'Demo mode: files stay local and are not uploaded.'
+
   return (
     <section className="attachments" aria-label="Files for this command">
-      <ul>
-        {files.map((file, i) => (
-          <li key={file.name + '-' + file.lastModified + '-' + i}>
-            <Thumbnail file={file} />
-            <span className="attachment-name" title={file.name}>{file.name}</span>
-            <button type="button" disabled={busy} aria-label={'Remove ' + file.name} onClick={() => remove(i)}>
-              <Icon name="close" size={13} />
-            </button>
-          </li>
-        ))}
-      </ul>
-      <p role="status" id="attachment-disclosure">{live
-        ? 'Send shares this message and files with OpenAI for one task draft. Exclude sensitive data.'
-        : 'Demo previews only. Remove files to send a text command.'}</p>
+      <div className="attachments-row">
+        <ul>
+          {files.map((file, i) => (
+            <li key={file.name + '-' + file.lastModified + '-' + i}>
+              <Thumbnail file={file} />
+              <span className="attachment-name" title={file.name}>{file.name}</span>
+              <button
+                type="button"
+                className="attachment-remove"
+                disabled={busy}
+                aria-label={'Remove ' + file.name}
+                onClick={() => remove(i)}
+              >
+                <Icon name="close" size={12} />
+              </button>
+            </li>
+          ))}
+        </ul>
+        <button
+          type="button"
+          className="attachment-info-btn"
+          aria-label="Attachment upload info"
+          aria-expanded={showInfo}
+          aria-controls="attachment-disclosure"
+          title={disclosure}
+          onClick={() => setShowInfo(open => !open)}
+        >
+          <Icon name="info" size={15} />
+        </button>
+      </div>
+      <p id="attachment-disclosure" className={showInfo ? 'attachment-info-note' : 'sr-only'}>
+        {disclosure}
+      </p>
     </section>
   )
 }

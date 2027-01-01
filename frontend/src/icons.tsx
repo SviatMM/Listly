@@ -20,6 +20,7 @@ export type IconName =
   | 'chevronRight'
   | 'chevronLeft'
   | 'close'
+  | 'info'
   | 'mic'
   | 'stop'
   | 'waveform'
@@ -99,6 +100,13 @@ function renderIcon(name: IconName) {
       return <path d="M14.5 6.5L9 12l5.5 5.5" />
     case 'close':
       return <path d="M6.5 6.5l11 11M17.5 6.5l-11 11" />
+    case 'info':
+      return (
+        <>
+          <circle cx="12" cy="12" r="8.5" />
+          <path d="M12 11v5M12 8h.01" />
+        </>
+      )
     case 'mic':
       return (
         <>
