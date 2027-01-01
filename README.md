@@ -1,6 +1,6 @@
 # Voice To-Do Assistant · Agiliway
 
-## Гілка `feat/5-ux-and-settings` · [#5](https://github.com/SviatMM/voice-todo-assistant/issues/5) · локальні Settings і UX-поліш (кандидат до приймання)
+## [v0.5.0](https://github.com/SviatMM/voice-todo-assistant/tree/v0.5.0) · [#5](https://github.com/SviatMM/voice-todo-assistant/issues/5) · Settings, Permissions, Calendar, Lists, Search/Filter і UX-поліш
 
 **Settings** відкривається однією шестернею на панелі навігації. На телефоні ця панель розміщена над списком. Escape повертає до попереднього розділу.
 
@@ -28,7 +28,7 @@ Instructions приймають до 500 символів. Save зберігає
 - **Явний вибір `Demo` / `Live`, моделей і мови:** перемикання `Demo (Mock)` ↔ `Live (OpenAI)` оновлює режим у рантаймі без перезапуску FastAPI (біля острівця видно лише бейдж Demo у mock), вибір `MODEL_NAME`, `STT_MODEL` та `SPEECH_LANGUAGE` (`Auto` / `Ukrainian` / `English`) зберігається між перезапусками, а в `Live` без ключа/моделей показуються чесні статуси готовності без тихого переходу в `mock`.
 - **Захист і UX:** локальний `Origin`/`Sec-Fetch-Site` check діє на `/api/settings`, `/api/commands`, `/api/commands/attachments`, `/api/transcribe`, `/api/actions` і `/api/confirmations`; додано обробку несподіваного відключення мікрофона (`track.onended`), збереження фокусу при закритті Settings та узгоджений `Escape`-пріоритет.
 
-> **Чесні межі перевірки `#5`:** усі перевірки виконано локально на dummy-ключі, ізольованому `.env` (`TODO_ENV_PATH`) і тимчасовій SQLite. **Реальний OpenAI API, фізичний мікрофон і Safari/WebKit/VoiceOver не перевірялися** — живий прогін `V6` власник виконає самостійно після приймання `#5`.
+> **Чесні межі перевірки v0.5.0:** релізну перевірку виконано локально на dummy-ключі, ізольованому `.env` (`TODO_ENV_PATH`) і тимчасовій SQLite (410/410 автотестів: 319 backend + 91 frontend, TypeScript, Vite build, desktop/mobile Chrome QA через Vite proxy, чистий Demo checkout без ключів та незалежний read-only аудит `0 P0 / 0 P1`). **Реальний OpenAI API на цій релізній збірці, фізичний мікрофон і Safari/WebKit/VoiceOver автоматично не перевірялися** — фінальну живу перевірку й репетицію захисту власник виконає в `#6` (`v1.0.0`). Live STS та нагадування відкладено.
 
 ## [v0.4.0](https://github.com/SviatMM/voice-todo-assistant/tree/v0.4.0) · [#4](https://github.com/SviatMM/voice-todo-assistant/issues/4) · голос, STT і конфігурований адаптер OpenAI (offline audit)
 
@@ -50,7 +50,7 @@ Instructions приймають до 500 символів. Save зберігає
 
 Прийнята [v0.1.0](https://github.com/SviatMM/voice-todo-assistant/tree/v0.1.0) містить створення та перегляд. У прийнятій [v0.2.0](https://github.com/SviatMM/voice-todo-assistant/tree/v0.2.0) інтегровано завершення й переміщення до Trash з #2 та частину інтерфейсу #5.
 
-Працюють ручна форма, створення нових списків (`+ Add list` / `POST /api/lists`), пошук (`Search`) по знімку, фільтр (`Filter`: All/Today/Upcoming/Overdue/No due date), меню `More` (`Refresh tasks` / `Settings`), вибір наявного списку, дати й часу, My List, Completed і Trash. У Demo мікрофон пояснює обмеження без запису. Live вмикається явно в General. Задачі зберігаються в SQLite. У v0.4.0 додано кнопку Dictate в острівці, `POST /api/transcribe` і конфігурований адаптер live LLM/STT. У `feat/5-ux-and-settings` додано Calendar і розділи Settings для ключа (server-only), моделей, мови й перемикання Demo/Live.
+Працюють ручна форма, створення нових списків (`+ Add list` / `POST /api/lists`), пошук (`Search`) по знімку, фільтр (`Filter`: All/Today/Upcoming/Overdue/No due date), меню `More` (`Refresh tasks` / `Settings`), вибір наявного списку, дати й часу, My List, Completed і Trash. У Demo мікрофон пояснює обмеження без запису. Live вмикається явно в General. Задачі зберігаються в SQLite. У v0.4.0 додано кнопку Dictate в острівці, `POST /api/transcribe` і конфігурований адаптер live LLM/STT. У v0.5.0 додано Calendar, 4-вкладкові Settings для ключа (server-only), моделей, мови, Permissions і перемикання Demo/Live, локалізацію EN/UK та 3 палітри.
 
 ### Як читати список
 
